@@ -142,9 +142,10 @@ describe('useMailStore', () => {
 
   it("sends DocuPost's only return receipt, the electronic one, when a green card is asked for", async () => {
     expect(deliveryMethodsFor('docupost')).toEqual(['first-class', 'certified', 'certified-electronic-return-receipt']);
-    expect(deliveryMethodsFor('letterstream')).toContain('certified-return-receipt');
+    // LetterStream has no green card either: its certified mail carries the electronic receipt.
+    expect(deliveryMethodsFor('letterstream')).toEqual(['first-class', 'certified', 'certified-electronic-return-receipt']);
     expect(effectiveDeliveryMethod('certified-return-receipt', 'docupost')).toBe('certified-electronic-return-receipt');
-    expect(effectiveDeliveryMethod('certified-return-receipt', 'letterstream')).toBe('certified-return-receipt');
+    expect(effectiveDeliveryMethod('certified-return-receipt', 'letterstream')).toBe('certified-electronic-return-receipt');
     await useMailStore.getState().connectMailProvider('docupost', { apiKey: 'k' });
     const rec = await useMailStore.getState().sendNotice({ ...notice, deliveryMethod: 'certified-return-receipt' });
     expect(rec.deliveryMethod).toBe('certified-electronic-return-receipt');
