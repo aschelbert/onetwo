@@ -48,3 +48,8 @@ verify_jwt = false
 # not a Supabase JWT.
 [functions.brevo-webhook]
 verify_jwt = false
+
+# LetterStream's tracking push. It carries the authentication string set on its
+# API Callback Settings page (LETTERSTREAM_CALLBACK_KEY), not a Supabase JWT.
+[functions.letterstream-callback]
+verify_jwt = false

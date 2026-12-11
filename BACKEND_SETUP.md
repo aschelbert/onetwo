@@ -370,6 +370,13 @@ apply it before deploying the three functions, which read its columns):
   member copies the USPS tracking number from Letters → the letter → Letter Details
   and marks the outcome under Mailing History; the app then links to USPS tracking.
   LetterStream letters are refreshed from its status call when the board opens the app.
+- `letterstream-callback` (deploy with JWT verification off) receives LetterStream's
+  tracking push, sent every four hours, and writes each USPS scan onto the letter. On
+  the LetterStream account's API Callback Settings page set the endpoint to
+  `https://<project>.supabase.co/functions/v1/letterstream-callback`, set the
+  authentication string to a long random value, and store the same value as the
+  `LETTERSTREAM_CALLBACK_KEY` secret (16+ characters; pushes are refused without it).
+  Signature files are not handled yet; turn on tracking data only.
 - Balance: `mail_provider_accounts.funds_low_at` is set when the vendor refuses a
   letter for lack of funds and cleared by the next letter it accepts. `balance_cents` /
   `balance_recorded_at` hold the figure a board member read off the vendor's Funds
