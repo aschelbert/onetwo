@@ -336,10 +336,17 @@ directly. The platform never charges a card for postage. Two vendors are wired i
   has no status API; tracking lives in its dashboard. A token can only be confirmed by
   sending, so it is saved as unverified and marked verified after the first accepted
   letter (or invalid if DocuPost answers "Invalid API token").
-- **LetterStream** (Partnership mode): the building opens its account through our
-  partner link (`LETTERSTREAM_PARTNER_URL`) and pastes the API ID and key from My
-  Account → API Information. LetterStream shares its API guide only with approved
-  partners; the wire format lives in `supabase/functions/_shared/letterstream.ts`.
+- **LetterStream**: the building pastes the API ID and key from its LetterStream
+  account's API Information page. `supabase/functions/_shared/letterstream.ts` follows
+  LetterStream's API fulfillment guide (Nov 2026): every call is a multipart POST to
+  `https://api.letterstream.com/v2` signed with an MD5 hash of the key and a one-time
+  number, and the answer is XML. Before any call is accepted, the LetterStream account
+  needs (1) a technical contact flagged on it and (2) the calling servers' IP addresses
+  entered in its API whitelist. Letters go one per call, which LetterStream caps at 50
+  a day per account; larger mailings need its zip-and-CSV batch upload, not yet built.
+  Each letter is sent with LetterStream's cover sheet (`LETTERSTREAM_COVERSHEET=N`
+  turns it off once our PDF's address placement has passed LetterStream's PreFlight).
+  A letter the account cannot pay for is held by LetterStream until funds are added.
 
 Credentials live in `mail_provider_accounts` (RLS on, no policies: service role only);
 `financial_settings.mail_connected` / `mail_provider` are the non-secret flags the app
@@ -363,18 +370,27 @@ apply it before deploying the three functions, which read its columns):
   member copies the USPS tracking number from Letters → the letter → Letter Details
   and marks the outcome under Mailing History; the app then links to USPS tracking.
   LetterStream letters are refreshed from its status call when the board opens the app.
+- `letterstream-callback` (deploy with JWT verification off) receives LetterStream's
+  tracking push, sent every four hours, and writes each USPS scan onto the letter. On
+  the LetterStream account's API Callback Settings page set the endpoint to
+  `https://<project>.supabase.co/functions/v1/letterstream-callback`, set the
+  authentication string to a long random value, and store the same value as the
+  `LETTERSTREAM_CALLBACK_KEY` secret (16+ characters; pushes are refused without it).
+  Signature files are not handled yet; turn on tracking data only.
 - Balance: `mail_provider_accounts.funds_low_at` is set when the vendor refuses a
   letter for lack of funds and cleared by the next letter it accepts. `balance_cents` /
   `balance_recorded_at` hold the figure a board member read off the vendor's Funds
   page; the app shows it less the estimated postage of letters sent since, and warns
   before a letter the estimate does not cover.
-- DocuPost's return receipt is always USPS's Electronic Return Receipt (requested from
-  the USPS tracking page once delivered); it has no mailed-back green card. The app
-  offers only the methods the connected vendor has, and a green-card request to
-  DocuPost is sent and recorded as the electronic receipt.
+- Neither vendor mails back a green card. DocuPost's return receipt is USPS's
+  Electronic Return Receipt (requested from the USPS tracking page once delivered);
+  LetterStream's certified mail comes with or without the same electronic receipt.
+  The app offers only those methods, and an older green-card request is sent and
+  recorded as the electronic receipt.
 
 Optional secrets: `DOCUPOST_API_URL`, `DOCUPOST_PORTAL_URL`, `DOCUPOST_SIGNUP_URL`,
-`LETTERSTREAM_API_URL`, `LETTERSTREAM_PORTAL_URL`, `LETTERSTREAM_PARTNER_URL`.
+`LETTERSTREAM_API_URL`, `LETTERSTREAM_PORTAL_URL`, `LETTERSTREAM_PARTNER_URL`,
+`LETTERSTREAM_COVERSHEET`.
 
 ---
 

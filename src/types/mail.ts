@@ -66,8 +66,9 @@ export const MAIL_PROVIDERS: Record<MailProviderId, MailProviderInfo> = {
     billing: 'Paid in the building\'s LetterStream account per letter, or from a prepaid balance',
     hasStatusApi: true,
     prepaid: false,
-    methods: ['first-class', 'certified', 'certified-return-receipt', 'certified-electronic-return-receipt'],
-    receiptNote: "The signed return receipt is kept in the building's LetterStream account.",
+    // LetterStream has no mailed-back green card either: its certified mail carries the Electronic Return Receipt.
+    methods: ['first-class', 'certified', 'certified-electronic-return-receipt'],
+    receiptNote: "LetterStream's return receipt is USPS's Electronic Return Receipt. The signature is kept with the letter in the building's LetterStream account.",
     trackingHint: 'the job in the LetterStream account',
     balanceHint: 'My Account',
     availableFrom: '2026-12-01',
@@ -242,9 +243,9 @@ const ALL_METHODS: MailDeliveryMethod[] = ['first-class', 'certified', 'certifie
 export const deliveryMethodsFor = (provider: MailProviderId | '' | undefined): MailDeliveryMethod[] => (provider ? MAIL_PROVIDERS[provider].methods : ALL_METHODS);
 
 /**
- * The method the vendor will really use for the one asked for. DocuPost has no
- * mailed-back green card, so a green-card request there goes, and is recorded,
- * as the electronic return receipt. The server applies the same rule.
+ * The method the vendor will really use for the one asked for. Neither vendor
+ * mails back a green card, so a green-card request goes, and is recorded, as
+ * the electronic return receipt. The server applies the same rule.
  */
 export function effectiveDeliveryMethod(method: MailDeliveryMethod, provider: MailProviderId | '' | undefined): MailDeliveryMethod {
   if (!provider || MAIL_PROVIDERS[provider].methods.includes(method)) return method;

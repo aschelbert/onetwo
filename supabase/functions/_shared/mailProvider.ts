@@ -86,12 +86,13 @@ export const PROVIDER_INFO: Record<MailProviderId, ProviderInfo> = {
 
 /**
  * The delivery method a vendor will really use for the one that was asked for.
- * DocuPost's only return receipt is USPS's electronic one (requested from the
- * USPS tracking page once delivered); it has no mailed-back green card. So a
- * green-card request there is sent, and recorded, as the electronic receipt.
+ * Both vendors' only return receipt is USPS's electronic one; neither mails
+ * back a green card. So a green-card request is sent, and recorded, as the
+ * electronic receipt.
  */
 export function actualDeliveryMethod(provider: MailProviderId, method: DeliveryMethod): DeliveryMethod {
-  if (provider === "docupost" && method === "certified-return-receipt") return "certified-electronic-return-receipt";
+  // Neither vendor mails back a green card: LetterStream's certified mail carries the electronic receipt too.
+  if (method === "certified-return-receipt") return "certified-electronic-return-receipt";
   return method;
 }
 
@@ -155,14 +156,14 @@ export async function submitLetter(provider: MailProviderId, c: Credentials, inp
     sender: input.sender,
     includeReturnEnvelope: input.includeReturnEnvelope,
   });
-  const normalized = job.status ? ls.normalizeStatus(job.status) : "awaiting-payment";
-  const status = normalized === "awaiting-payment" ? "awaiting-payment" : "submitted";
+  // LetterStream says so (-911) when it is holding the letter until the account is funded.
+  const status = job.status === "awaiting-payment" ? "awaiting-payment" : "submitted";
   return {
     jobId: job.jobId,
     status,
     message: status === "awaiting-payment"
       ? "Submitted to the building's LetterStream account. It mails once the building pays for it there, or at once if the account has a prepaid balance."
-      : `Submitted to the building's LetterStream account (${normalized}).`,
+      : "Accepted by LetterStream and paid from the building's prepaid balance.",
   };
 }
 
