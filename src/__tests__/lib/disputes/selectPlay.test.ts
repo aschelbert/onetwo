@@ -10,10 +10,9 @@ const play = (id: string, over: Partial<CoachPlay> = {}): CoachPlay => ({
 
 const ctx: PlayContext = { moment: 'raised_voice', temperature: 'heated', disputeType: 'damage_responsibility', step: 'cool_down', channel: 'call' };
 
-// Stand-ins shaped like the library's raised_voice plays, until the test can read the seeded rows.
-const P010 = play('P010', { temperature: 'heated' });
-const P011 = play('P011');
-const P018 = play('P018', { temperature: 'heated', disputeType: 'damage_responsibility', channel: 'call' });
+const P010 = play('P010', { temperature: 'heated', channel: 'call' });
+const P011 = play('P011', { temperature: 'heated' });
+const P018 = play('P018', { temperature: 'heated', disputeType: 'damage_responsibility' });
 
 describe('selectPlays', () => {
   it('ranks the most specific play first: P018, then P010, then P011', () => {
@@ -22,8 +21,9 @@ describe('selectPlays', () => {
 
   it('leaves out a hostile-only play when things are only tense', () => {
     const hostileOnly = play('P020', { temperature: 'hostile' });
-    const ids = selectPlays([hostileOnly, P011], { ...ctx, temperature: 'tense' }).map(p => p.id);
-    expect(ids).toEqual(['P011']);
+    const anyTemp = play('P099');
+    const ids = selectPlays([hostileOnly, anyTemp], { ...ctx, temperature: 'tense' }).map(p => p.id);
+    expect(ids).toEqual(['P099']);
   });
 
   it('returns nothing for a moment with no plays', () => {
