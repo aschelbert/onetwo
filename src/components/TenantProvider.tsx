@@ -244,6 +244,8 @@ export default function TenantProvider({ children }: { children: React.ReactNode
           communityPortal: feat.community_portal,
           vendorManagement: feat.vendor_management,
           reserveStudyTools: feat.reserve_study_tools,
+          // Common Ground. Off unless the building's row says otherwise.
+          disputes: feat.disputes === true,
         } : {},
         address: {
           street: addr.street || '',
@@ -415,6 +417,8 @@ export default function TenantProvider({ children }: { children: React.ReactNode
             communityPortal: feat.community_portal,
             vendorManagement: feat.vendor_management,
             reserveStudyTools: feat.reserve_study_tools,
+            // Common Ground. Off unless the building's row says otherwise.
+            disputes: feat.disputes === true,
           } : {},
           address: {
             street: addr.street || '',
