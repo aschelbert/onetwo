@@ -4,7 +4,7 @@
 // refund_unit_invoice posts the same entries the app posts (the charge was
 // wrong: Dr income / Cr bank, anything still open cancelled, invoice void).
 
-import { callerMembership } from "../_shared/supabaseRest.ts";
+import { callerMembership, secondStepOwed, secondStepResponse } from "../_shared/supabaseRest.ts";
 
 const SB_URL = Deno.env.get("SUPABASE_URL") || "";
 const SB_ANON = Deno.env.get("SUPABASE_ANON_KEY") || "";
@@ -55,6 +55,7 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: "Unauthorized" }, 401);
     }
     const user = await userRes.json();
+    if (secondStepOwed(user, req)) return secondStepResponse();
 
     // Authz: confirm caller is a board_member
     const body = await req.json().catch(() => ({}));

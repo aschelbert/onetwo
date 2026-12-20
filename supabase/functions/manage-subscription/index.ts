@@ -3,7 +3,7 @@
 // Actions: change-plan, set-on-call, set-pm-seat, buy-setup, set-interval, cancel, reactivate
 // Zero dependencies -- raw fetch to Chargebee API + Supabase REST/Auth.
 
-import { callerMembership } from "../_shared/supabaseRest.ts";
+import { callerMembership, secondStepOwed, secondStepResponse } from "../_shared/supabaseRest.ts";
 
 const SB_URL = Deno.env.get("SUPABASE_URL") || "";
 const SB_ANON = Deno.env.get("SUPABASE_ANON_KEY") || "";
@@ -141,6 +141,7 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: "Unauthorized" }, 401);
     }
     const user = await userRes.json();
+    if (secondStepOwed(user, req)) return secondStepResponse();
 
     // ── Authz: confirm caller is board_member and get tenant_id ──
     const body = await req.json().catch(() => ({}));
