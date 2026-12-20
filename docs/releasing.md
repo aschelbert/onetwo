@@ -101,10 +101,13 @@ These live outside the repo. The checks above depend on them.
    assigned to the `main` branch. The Preview environment variables must point
    at the staging Supabase project for every preview branch, not only a branch
    called `staging`.
-4. **GitHub secret `SUPABASE_ACCESS_TOKEN`**: Settings → Secrets and variables →
-   Actions. A Supabase access token (supabase.com → Account → Access Tokens)
-   that can read and write both projects: it applies migrations and deploys
-   edge functions. Without it nothing is deployed and releases are refused.
+4. **GitHub secrets** (Settings → Secrets and variables → Actions), both
+   Supabase access tokens (supabase.com → Account → Access Tokens):
+   - `SUPABASE_ACCESS_TOKEN`: can read both projects. The checks and the
+     release gate use it to compare a project with the repo.
+   - `SUPABASE_W_TOKEN`: can write both projects (database and edge
+     functions). Only Deploy Supabase uses it, to apply migrations and deploy
+     edge functions. Without it nothing is deployed.
 5. **GitHub rulesets** (Settings → Rules → Rulesets):
    - `main`: require a pull request; require status checks `build` and
      `staging-database`; block force pushes and deletion.
