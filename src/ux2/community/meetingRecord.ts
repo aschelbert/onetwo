@@ -12,6 +12,8 @@
  */
 import type { Meeting } from '@/store/useMeetingsStore';
 import type { Unit } from '@/types/financial';
+import type { ItemFloor } from './floor/types';
+import { floorLine } from './floor/floorMinutes';
 
 export type ItemKind = 'procedure' | 'update' | 'discussion' | 'decision' | 'election';
 export type Audience = 'all' | 'board';
@@ -331,11 +333,17 @@ export function decidedText(items: AgendaItem[], present: number, unitCount: num
   return lines.join('\n');
 }
 
-/** The minutes as one text: each item's own minutes and its recorded vote. */
-export function composeMinutes(items: AgendaItem[], header: string): string {
+/**
+ * The minutes as one text: each item's own minutes and its recorded vote. An
+ * item that was slowed and has left the floor also carries its neutral line
+ * (how many spoke, a recess, a straw poll) between the two.
+ */
+export function composeMinutes(items: AgendaItem[], header: string, floorByItem?: Record<string, ItemFloor>): string {
   const body = items.map((it, i) => {
     const vote = it.vote?.result ? `\nVote: ${resultLine(it.vote)}.` : '';
-    return `${i + 1}. ${it.title}\n${it.minutes.trim() || '—'}${vote}`;
+    const fl = floorByItem?.[it.id];
+    const floor = fl?.endedAt ? floorLine(fl) : '';
+    return `${i + 1}. ${it.title}\n${it.minutes.trim() || '—'}${floor ? `\n${floor}` : ''}${vote}`;
   }).join('\n\n');
   return `${header}\n\n${body}`.trim();
 }
@@ -376,6 +384,7 @@ export function presentUnits(checkedIn: UnitAttendance[], ballots: Ballot[], uni
 export function recordText(input: {
   building: string; meeting: Pick<Meeting, 'title' | 'date' | 'time' | 'location'> & MeetingTimes & { session?: MeetingSession; minutesApprovals?: Meeting['minutesApprovals'] };
   items: AgendaItem[]; attendance: UnitAttendance[]; unitCount: number; boardPresent: string[]; includeUnits: boolean;
+  floor?: Record<string, ItemFloor>;
 }): string {
   const { meeting: m, items, attendance } = input;
   const c = attendanceCounts(attendance);
@@ -388,7 +397,7 @@ export function recordText(input: {
     m.session?.notice ? `Notice sent ${m.session.notice.at.slice(0, 10)}` : '',
     m.minutesApprovals?.length ? `Minutes approved by ${m.minutesApprovals.map(a => a.name).join(', ')}` : 'Minutes not yet approved',
     '',
-    composeMinutes(items, 'Minutes'),
+    composeMinutes(items, 'Minutes', input.floor),
   ];
   if (input.includeUnits && attendance.length) {
     lines.push('', 'Attendance by unit', ...attendance.map(a => `Unit ${a.unit} · ${a.owner || '—'} · ${MODE_LABEL[a.mode]}${a.proxyTo ? ` to ${a.proxyTo}` : ''}`));

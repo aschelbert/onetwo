@@ -7,12 +7,14 @@ import { useEffect, useMemo } from 'react';
 import { isBackendEnabled } from '@/lib/supabase';
 import { useMeetingsStore } from '@/store/useMeetingsStore';
 import { useBuildingStore } from '@/store/useBuildingStore';
-import { useMeetingRecordStore } from '@/store/useMeetingRecordStore';
+import { useMeetingRecordStore, type FloorPatch } from '@/store/useMeetingRecordStore';
 import type { CommunitySnapshot, MeetingRow } from '../metrics';
+import type { ItemFloor } from '../floor/types';
 import { itemsOf, presentUnits, quorumUnits, type AgendaAttachment, type AgendaItem, type Ballot, type UnitAttendance } from '../meetingRecord';
 
 const NO_ATT: AgendaAttachment[] = [];
 const NO_UNITS: UnitAttendance[] = [];
+const NO_FLOOR: Record<string, ItemFloor> = {};
 
 export function useMeeting(row: MeetingRow, snap: CommunitySnapshot) {
   const m = row.meeting;
@@ -29,6 +31,7 @@ export function useMeeting(row: MeetingRow, snap: CommunitySnapshot) {
   const loadBallots = useMeetingRecordStore(s => s.loadBallots);
   const setPrivateAttachments = useMeetingRecordStore(s => s.setPrivateAttachments);
   const setAttendance = useMeetingRecordStore(s => s.setAttendance);
+  const setFloorStore = useMeetingRecordStore(s => s.setFloor);
   const castBallot = useMeetingRecordStore(s => s.castBallot);
 
   useEffect(() => {
@@ -48,7 +51,7 @@ export function useMeeting(row: MeetingRow, snap: CommunitySnapshot) {
 
   /** The items as they are in the store right now: edits build on this, never on what was rendered, so two quick edits can't undo each other. */
   const fresh = (): AgendaItem[] => itemsOf(useMeetingsStore.getState().meetings.find(x => x.id === m.id) ?? m);
-  const freshPrivate = () => useMeetingRecordStore.getState().privateByMeeting[m.id] ?? { attachments: NO_ATT, attendance: NO_UNITS };
+  const freshPrivate = () => useMeetingRecordStore.getState().privateByMeeting[m.id] ?? { attachments: NO_ATT, attendance: NO_UNITS, floor: NO_FLOOR };
   const setItems = (next: AgendaItem[] | ((cur: AgendaItem[]) => AgendaItem[])) => setItemsStore(m.id, typeof next === 'function' ? next(fresh()) : next);
   const patchItem = (id: string, patch: Partial<AgendaItem> | ((it: AgendaItem) => Partial<AgendaItem>)) =>
     setItems(cur => cur.map(it => (it.id === id ? { ...it, ...(typeof patch === 'function' ? patch(it) : patch) } : it)));
@@ -62,6 +65,10 @@ export function useMeeting(row: MeetingRow, snap: CommunitySnapshot) {
     if (a.audience === 'board') setPrivateAttachments(m.id, freshPrivate().attachments.filter(x => x.id !== a.id));
     else patchItem(it.id, x => ({ attachments: x.attachments.filter(y => y.id !== a.id) }));
   };
+  /** The board-only record of items that were slowed, by item id. Empty for anyone not on the board. */
+  const floor = (isBoard && priv?.floor) || NO_FLOOR;
+  const floorOf = (itemId: string): ItemFloor | undefined => floor[itemId];
+  const setFloor = (itemId: string, patch: FloorPatch) => { if (isBoard) setFloorStore(m.id, itemId, patch); };
   const ballotsFor = (itemId: string): Ballot[] => ballots.filter(b => b.itemId === itemId);
   const votedCount = (itemId: string) => (isBoard ? ballotsFor(itemId).length : counts?.[itemId] ?? ballotsFor(itemId).length);
 
@@ -69,6 +76,7 @@ export function useMeeting(row: MeetingRow, snap: CommunitySnapshot) {
     m, row, snap, isBoard, items, units, boardNames, ballots, checkedIn, present, quorum, privateAtts,
     building: building || 'The building',
     fresh, freshPrivate, setItems, patchItem, attachmentsOf, addAttachment, removeAttachment, ballotsFor, votedCount,
+    floor, floorOf, setFloor,
     setPrivateAttachments: (a: AgendaAttachment[]) => setPrivateAttachments(m.id, a),
     setAttendance: (a: UnitAttendance[]) => setAttendance(m.id, a),
     castBallot,
