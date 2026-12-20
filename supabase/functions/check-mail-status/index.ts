@@ -8,7 +8,7 @@
 
 import { PROVIDER_INFO, isProvider, jobStatus, vendorError } from "../_shared/mailProvider.ts";
 import { canManageMail, getMailRecord, saveMailRecord, validRecordId } from "../_shared/mailRecords.ts";
-import { authUser, cors, jsonResponse, callerMembership, restGetOne } from "../_shared/supabaseRest.ts";
+import { authUser, cors, jsonResponse, callerMembership, mailAccountKey, restGetOne } from "../_shared/supabaseRest.ts";
 
 const KNOWN = new Set(["awaiting-payment", "submitted", "processing", "mailed", "in-transit", "delivered", "returned", "failed"]);
 
@@ -30,6 +30,8 @@ Deno.serve(async (req) => {
     if (!jobId || typeof jobId !== "string") return jsonResponse({ error: record ? "The vendor gave no id for this letter, so it can only be looked up in its dashboard" : "Missing jobId" }, 400);
 
     const acct = await restGetOne("mail_provider_accounts", { "tenant_id": `eq.${tu.tenant_id}`, "select": "provider,api_id,api_key" });
+    // The key is kept encrypted, apart from the row.
+    if (acct && isProvider(acct.provider)) acct.api_key = await mailAccountKey(tu.tenant_id);
     if (!acct?.api_key || !isProvider(acct.provider)) return jsonResponse({ error: "The building's mail account isn't connected", notConnected: true }, 400);
     // A letter sent through a vendor the building has since left can't be asked about with the new one's keys.
     if (record?.mailProvider && record.mailProvider !== acct.provider) return jsonResponse({ error: `This letter went through ${PROVIDER_INFO[record.mailProvider as keyof typeof PROVIDER_INFO]?.label ?? "another vendor"}, which is no longer connected` }, 400);

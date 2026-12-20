@@ -105,6 +105,22 @@ export function escapeHtml(value: unknown): string {
   return String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] as string));
 }
 
+/**
+ * The building's mail vendor API key. It is kept encrypted (see the
+ * mail_keys_in_vault migration); mail_provider_accounts.api_key is always
+ * empty, and this is the only way to read the key. Empty when there is none.
+ */
+export async function mailAccountKey(tenantId: string): Promise<string> {
+  const res = await fetch(`${SB_URL}/rest/v1/rpc/mail_account_key`, {
+    method: "POST",
+    headers: { ...serviceHeaders, "Content-Type": "application/json" },
+    body: JSON.stringify({ p_tenant_id: tenantId }),
+  });
+  if (!res.ok) return "";
+  const key = await res.json().catch(() => null);
+  return typeof key === "string" ? key : "";
+}
+
 /** One row, or null when there is none. */
 // deno-lint-ignore no-explicit-any
 export async function restGetOne(table: string, params: Record<string, string>): Promise<any | null> {
