@@ -1,10 +1,14 @@
 name: CI
 
+# main deploys to staging; production deploys to production. See docs/releasing.md.
 on:
   push:
-    branches: [main]
+    branches: [main, production]
   pull_request:
-    branches: [main]
+    branches: [main, production]
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -34,3 +38,27 @@ jobs:
       # the browser, and an unpatched advisory there would block every PR.
       - name: Audit (high severity, production dependencies)
         run: npm audit --omit=dev --audit-level=high
+
+  # Merging to main puts the code on staging, so the staging database has to be
+  # ready for it first: every migration applied, every edge function deployed.
+  staging-database:
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check the staging Supabase project
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: >
+          node scripts/ci/check-supabase.mjs
+          --project "${{ vars.SUPABASE_STAGING_REF || 'eoruhcvukthgmjljmrfz' }}"
+          --label staging
+          --base "origin/${{ github.base_ref }}"
