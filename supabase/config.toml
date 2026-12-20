@@ -68,6 +68,9 @@ verify_jwt = true
 [functions.connect-mail-provider]
 verify_jwt = true
 
+[functions.mail-print-pack]
+verify_jwt = true
+
 [functions.email-suppression]
 verify_jwt = true
 

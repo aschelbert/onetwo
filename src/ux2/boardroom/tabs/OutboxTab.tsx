@@ -2,7 +2,8 @@ import { Fragment, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useLetterStore } from '@/store/useLetterStore';
 import { useMailStore } from '@/store/useMailStore';
-import { formatMailStatus, mailProviderLabel } from '@/types/mail';
+import { formatDeliveryMethod, formatMailStatus, isSelfPosted, mailProviderLabel } from '@/types/mail';
+import { PrintPack } from '@/features/mail/PrintAndPost';
 import { useMeetingsStore } from '@/store/useMeetingsStore';
 import { useComplianceStore } from '@/store/useComplianceStore';
 import { useFinancialStore } from '@/store/useFinancialStore';
@@ -20,9 +21,9 @@ type Section = 'drafts' | 'sent' | 'scheduled' | 'templates' | 'older';
 
 const METHOD_NOTE: Record<string, string> = { 'certified': 'certified mail', 'first-class': 'first-class mail', 'in-app': 'in-app', 'email': 'email' };
 
-function deliveryOf(l: GeneratedLetter, certifiedCents: number): { how: string; note: string } {
+function deliveryOf(l: GeneratedLetter, certifiedCents: number, selfPosted = false): { how: string; note: string } {
   const via = (l.sentVia || '').toLowerCase();
-  if (/certif/.test(via)) return { how: 'Certified mail', note: `est. ${fmt(certifiedCents / 100)} · billed by the mail vendor` };
+  if (/certif/.test(via)) return { how: 'Certified mail', note: selfPosted ? `est. ${fmt(certifiedCents / 100)} · paid at the Post Office` : `est. ${fmt(certifiedCents / 100)} · billed by the mail vendor` };
   if (/mail|print/.test(via)) return { how: 'Print and mail', note: 'print at the building' };
   if (via) return { how: l.sentVia, note: 'free · instant' };
   return { how: l.unitNumber ? 'Email, print and mail' : 'In-app and email', note: 'free · instant' };
@@ -95,6 +96,8 @@ export default function OutboxTab({ snap, onOpenCase, compose, onComposeDone }: 
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState<string | null>(null);
   const [viewing, setViewing] = useState<string | null>(null);
+  const [pack, setPack] = useState<string | null>(null);
+  const selfPosted = settings.mailConnected && isSelfPosted(settings.mailProvider);
   const [sendNote, setSendNote] = useState<{ text: string; mailto?: string } | null>(null);
   const addAnnouncement = useComplianceStore(s => s.addAnnouncement);
   const [editingTemplate, setEditingTemplate] = useState<string | null>(null);
@@ -140,7 +143,7 @@ export default function OutboxTab({ snap, onOpenCase, compose, onComposeDone }: 
   const resend = (l: GeneratedLetter) => { void deliver(l); return addLetter({ templateId: l.templateId, templateName: l.templateName, recipient: l.recipient, unitNumber: l.unitNumber, subject: l.subject, body: l.body, status: 'sent', sentDate: new Date().toISOString().slice(0, 10), sentVia: l.sentVia, createdBy: snap.viewer.name, caseId: l.caseId ?? null }); };
   const needs = [
     ...notices.slice(0, 2).map(m => ({ id: `notice:${m.meeting.id}`, title: `Send the notice for the ${m.meeting.title} on ${dayLabel(m.meeting.date)}`, chip: <Chip tone="red">Overdue · was due {dayLabel(m.noticeDue)}</Chip>, detail: `Goes to every active member in-app and by email. The bylaws ask for 10 days. For owner meetings, DC law requires at least 21 days before an annual or regular meeting and 7 days before others, so check whether the meeting date needs to move.`, cite: 'DC Code § 42-1903.03', actions: <><Button size="sm" variant="ghost" onClick={() => navigate(`/community?tab=meetings&meeting=${m.meeting.id}`)}>Open the meeting</Button><Button size="sm" onClick={() => { void sendMeetingNotice(m.meeting, snap.viewer.name, snap.today).then(r => setSendNote({ text: r.note })); }}>Send now</Button></> })),
-    ...o.drafts.slice(0, 2).map(l => ({ id: `draft:${l.id}`, title: `Send the ${(l.subject || l.templateName).toLowerCase()}${l.unitNumber ? ` to Unit ${l.unitNumber}` : ''}`, chip: <Chip tone="amber">Draft · {deliveryOf(l, certifiedCents).how.toLowerCase()}</Chip>, detail: `${l.recipient}${l.caseId ? ` · ${l.caseId}` : ''} · drafted by ${l.createdBy} from the ${l.templateName} template.${/certif/i.test(l.sentVia) ? ` Certified mail is about ${fmt(certifiedCents / 100)}, billed by the mail vendor to the building's own account; tracking is attached to the action.` : ''}`, cite: /demand|lien|collection/i.test(l.templateName) ? 'DC Code § 42-1903.13' : '', actions: <>{l.caseId ? <Button size="sm" variant="ghost" onClick={() => onOpenCase(l.caseId!)}>Open the action</Button> : <Button size="sm" variant="ghost" onClick={() => setEditing(l.id)}>Edit</Button>}<Button size="sm" onClick={() => send(l)}>{l.caseId ? 'Review and send' : 'Send now'}</Button></> })),
+    ...o.drafts.slice(0, 2).map(l => ({ id: `draft:${l.id}`, title: `Send the ${(l.subject || l.templateName).toLowerCase()}${l.unitNumber ? ` to Unit ${l.unitNumber}` : ''}`, chip: <Chip tone="amber">Draft · {deliveryOf(l, certifiedCents, selfPosted).how.toLowerCase()}</Chip>, detail: `${l.recipient}${l.caseId ? ` · ${l.caseId}` : ''} · drafted by ${l.createdBy} from the ${l.templateName} template.${/certif/i.test(l.sentVia) ? ` Certified mail is about ${fmt(certifiedCents / 100)}, ${selfPosted ? 'paid by the building at the Post Office; the tracking is recorded on the action once it is posted' : "billed by the mail vendor to the building's own account; tracking is attached to the action"}.` : ''}`, cite: /demand|lien|collection/i.test(l.templateName) ? 'DC Code § 42-1903.13' : '', actions: <>{l.caseId ? <Button size="sm" variant="ghost" onClick={() => onOpenCase(l.caseId!)}>Open the action</Button> : <Button size="sm" variant="ghost" onClick={() => setEditing(l.id)}>Edit</Button>}<Button size="sm" onClick={() => send(l)}>{l.caseId ? 'Review and send' : 'Send now'}</Button></> })),
   ].slice(0, 3);
 
   const LetterCell = ({ l }: { l: GeneratedLetter }) => <Cell title={`${l.subject || l.templateName}${l.unitNumber ? ` · Unit ${l.unitNumber}` : ''}`} note={<>From the {l.templateName} template{l.caseId ? <> · <button type="button" className="font-semibold text-ux2-teal hover:underline" onClick={() => onOpenCase(l.caseId!)}>{l.caseId}</button></> : null}</>} />;
@@ -196,7 +199,7 @@ export default function OutboxTab({ snap, onOpenCase, compose, onComposeDone }: 
               <thead><tr><Th>Letter</Th><Th>To</Th><Th>Delivery</Th><Th>Status</Th><Th>Last edited</Th><Th aria-label="Actions" /></tr></thead>
               <tbody>
                 {o.drafts.filter(match).map(l => {
-                  const d = deliveryOf(l, certifiedCents);
+                  const d = deliveryOf(l, certifiedCents, selfPosted);
                   return (
                     <Fragment key={l.id}>
                       <tr data-letter={l.id}>
@@ -217,6 +220,22 @@ export default function OutboxTab({ snap, onOpenCase, compose, onComposeDone }: 
         </Card>
       )}
 
+      {o.toPost.length > 0 && (section === 'drafts' || section === 'sent') && (
+        <Card aria-label="To print and post" data-to-post={o.toPost.length} className="gap-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2"><SectionLabel>To print and post · {o.toPost.length}</SectionLabel><Chip tone="amber">Not mailed yet</Chip></div>
+          {o.toPost.map(r => (
+            <Fragment key={r.id}>
+              <Inner data-mail-record={r.id} className="flex flex-wrap items-center justify-between gap-3">
+                <Cell title={r.templateName} note={`To ${r.recipient.name} · ${formatDeliveryMethod(r.deliveryMethod)} · made ${dayLabel(r.createdAt.slice(0, 10))}${r.printPackEmailedTo ? ` · emailed to ${r.printPackEmailedTo}` : ''}`} />
+                <Button size="sm" variant={pack === r.id ? 'ghost' : undefined} onClick={() => setPack(pack === r.id ? null : r.id)}>{pack === r.id ? 'Close' : 'Print pack'}</Button>
+              </Inner>
+              {pack === r.id && <div className="rounded-[14px] border border-ux2-line bg-ux2-surface px-3.5 py-3"><PrintPack record={r} /></div>}
+            </Fragment>
+          ))}
+          <Why>These letters are ready to print but have not gone out. Each counts as mailed, and shows as sent on its action, once someone records the tracking number and the day it was posted.</Why>
+        </Card>
+      )}
+
       {section === 'sent' && (
         <Card aria-label="Sent" className="gap-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2"><SectionLabel>Sent · last 30 days</SectionLabel><button type="button" onClick={() => navigate('/records?tab=archive')} className="text-xs font-semibold text-ux2-teal underline">Everything older is in Archive</button></div>
@@ -225,7 +244,7 @@ export default function OutboxTab({ snap, onOpenCase, compose, onComposeDone }: 
               <thead><tr><Th>Letter</Th><Th>To</Th><Th>Delivery</Th><Th>Proof</Th><Th>Sent</Th><Th aria-label="Actions" /></tr></thead>
               <tbody>
                 {sent30.filter(match).map(l => {
-                  const d = deliveryOf(l, certifiedCents);
+                  const d = deliveryOf(l, certifiedCents, selfPosted);
                   const rec = snap.mailRecords.find(m => m.caseId && m.caseId === l.caseId && m.templateName === l.templateName);
                   return (
                     <Fragment key={l.id}>
@@ -233,7 +252,7 @@ export default function OutboxTab({ snap, onOpenCase, compose, onComposeDone }: 
                         <Td><LetterCell l={l} /></Td>
                         <Td><ToCell l={l} /></Td>
                         <Td><Cell title={<span className="font-normal">{d.how}</span>} note={d.note} /></Td>
-                        <Td><Cell title={<Chip tone={rec || (!l.unitNumber && !toBoard(l)) ? 'sage' : 'ghost'}>{rec ? formatMailStatus(rec.status) : l.unitNumber || toBoard(l) ? 'Logged' : `Posted to ${units.length} owners`}</Chip>} note={rec?.trackingNumber ? `USPS tracking ${rec.trackingNumber}` : rec ? 'tracking under Funds › Bank & Mail' : l.unitNumber || toBoard(l) ? 'delivered outside the app' : 'pinned in Community › Notices'} /></Td>
+                        <Td><Cell title={<Chip tone={rec?.status === 'to-post' ? 'amber' : rec || (!l.unitNumber && !toBoard(l)) ? 'sage' : 'ghost'}>{rec ? formatMailStatus(rec.status) : l.unitNumber || toBoard(l) ? 'Logged' : `Posted to ${units.length} owners`}</Chip>} note={rec?.trackingNumber ? `USPS tracking ${rec.trackingNumber}` : rec?.status === 'to-post' ? 'not mailed yet · print pack above' : rec ? 'tracking under Funds › Bank & Mail' : l.unitNumber || toBoard(l) ? 'delivered outside the app' : 'pinned in Community › Notices'} /></Td>
                         <Td className="whitespace-nowrap text-ux2-muted">{l.createdBy} · {l.sentDate ? dayLabel(l.sentDate.slice(0, 10)) : '—'}</Td>
                         <Td num><span className="flex justify-end gap-1.5"><Button size="sm" variant="ghost" onClick={() => setViewing(viewing === l.id ? null : l.id)}>View</Button>{mailtoFor(l) && <a href={mailtoFor(l)} className="inline-flex h-9 items-center rounded-full px-3 text-xs font-semibold text-ux2-ink hover:bg-ux2-surface">Open in email</a>}<Button size="sm" variant="ghost" onClick={() => resend(l)}>Resend</Button></span></Td>
                       </tr>
@@ -273,15 +292,17 @@ export default function OutboxTab({ snap, onOpenCase, compose, onComposeDone }: 
             {[
               ['In-app', "Appears in Community and on the owner's Home · read log kept", 'Free · instant'],
               ['Email', 'To the address on file in Building › Directory · bounces come back here', 'Free · instant'],
-              ['Certified mail', 'Printed, mailed and tracked for you · required for demand letters', `est. ${fmt(certifiedCents / 100)} · ${settings.mailConnected && settings.mailProvider ? `${mailProviderLabel(settings)} connected` : 'no mail account connected'}`],
+              selfPosted
+                ? ['Certified mail', 'Made ready to print · posted at the Post Office · tracking recorded here · required for demand letters', `est. ${fmt(certifiedCents / 100)} · paid at the Post Office`]
+                : ['Certified mail', 'Printed, mailed and tracked for you · required for demand letters', `est. ${fmt(certifiedCents / 100)} · ${settings.mailConnected && settings.mailProvider ? `${mailProviderLabel(settings)} connected` : 'not set up'}`],
               ['Print and mail', 'Print at the building, mark it mailed, the porter drops it off', 'Free · you post it'],
             ].map(([how, note, cost]) => (
               <Inner key={how} className="flex items-center justify-between gap-3"><Cell title={how} note={note} /><Chip tone={/Free/.test(cost) ? 'sage' : 'amber'}>{cost}</Chip></Inner>
             ))}
-            <SectionLabel className="mt-1">Mail vendor</SectionLabel>
+            <SectionLabel className="mt-1">{selfPosted ? 'Certified and first-class mail' : 'Mail vendor'}</SectionLabel>
             <Inner data-mail-vendor className="flex flex-wrap items-center justify-between gap-3">
-              <Cell title={settings.mailConnected && settings.mailProvider ? mailProviderLabel(settings) : 'No mail vendor connected'} note={settings.mailConnected && settings.mailProvider ? "The building's own account · billed by the vendor per letter" : 'Connect DocuPost or LetterStream so certified mail prints and mails itself'} />
-              <Button size="sm" variant="ghost" onClick={() => navigate('/funds?tab=settings&section=mailing')}>{settings.mailConnected && settings.mailProvider ? 'Manage vendor' : 'Choose a vendor'}</Button>
+              <Cell title={settings.mailConnected && settings.mailProvider ? mailProviderLabel(settings) : 'Not chosen yet'} note={selfPosted ? `The building prints and posts its own letters · paid at the Post Office${settings.mailPosterName ? ` · print packs go to ${settings.mailPosterName}` : ''}` : settings.mailConnected && settings.mailProvider ? "The building's own account · billed by the vendor per letter" : 'Choose print and post, or connect a vendor that prints and mails for you'} />
+              <Button size="sm" variant="ghost" onClick={() => navigate('/funds?tab=settings&section=mailing')}>{selfPosted ? 'Manage' : settings.mailConnected && settings.mailProvider ? 'Manage vendor' : 'Choose'}</Button>
             </Inner>
             <SectionLabel className="mt-1">Who it goes to</SectionLabel>
             <div className="flex flex-wrap gap-1.5"><Chip tone="navy">All owners · {units.length}</Chip><Chip tone="ghost">Board · {board.length}</Chip><Chip tone="ghost">One unit</Chip></div>

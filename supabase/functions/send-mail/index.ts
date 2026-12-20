@@ -4,11 +4,15 @@
 // here: the vendor prices the letter and the building pays the vendor for it.
 // We only report where the letter stands, and keep the building's record of it
 // (mail_records), so the whole board sees the letter on any device.
+// A building that prints and posts its own letters has no vendor: the letter
+// is kept as a print pack, emailed to whoever posts the building's mail if
+// one is named, and recorded as "to-post" until the posting is recorded.
 
 import { PROVIDER_INFO, actualDeliveryMethod, isCredentialError, isFundsError, isProvider, submitLetter, vendorError } from "../_shared/mailProvider.ts";
 import { clientFields, getMailRecord, saveMailRecord, validRecordId, type MailRecordData } from "../_shared/mailRecords.ts";
 import { renderLetterPdf } from "../_shared/letterPdf.ts";
-import { pruneOldLetters, storeLetterPdf } from "../_shared/letterStorage.ts";
+import { pruneOldLetters, storeLetterPdf, storePrintPack } from "../_shared/letterStorage.ts";
+import { SELF_LABEL, emailPrintPack, isSelfPosted, selfDeliveryMethod } from "../_shared/printPack.ts";
 import { toStateCode } from "../_shared/usStates.ts";
 import { authUser, cors, jsonResponse, membership, restGetOne, restWrite } from "../_shared/supabaseRest.ts";
 
@@ -51,12 +55,13 @@ Deno.serve(async (req) => {
     if (!sender) return jsonResponse({ error: "The building's return address is incomplete. Set it under Building → Contacts." }, 400);
 
     // ── 3. The building's vendor account ───────────────────
-    const acct = await restGetOne("mail_provider_accounts", { "tenant_id": `eq.${tenantId}`, "select": "provider,api_id,api_key,status,funds_low_at" });
-    if (!acct?.api_key || !isProvider(acct.provider)) return jsonResponse({ error: NOT_CONNECTED, notConnected: true }, 400);
-    const provider = acct.provider;
-    const info = PROVIDER_INFO[provider];
-    // What the vendor will really send: DocuPost's return receipt is always the electronic one.
-    deliveryMethod = actualDeliveryMethod(provider, deliveryMethod);
+    const acct = await restGetOne("mail_provider_accounts", { "tenant_id": `eq.${tenantId}`, "select": "provider,api_id,api_key,status,funds_low_at,poster_name,poster_email" });
+    const selfPosted = isSelfPosted(acct?.provider);
+    if (!selfPosted && (!acct?.api_key || !isProvider(acct.provider))) return jsonResponse({ error: NOT_CONNECTED, notConnected: true }, 400);
+    const provider = acct.provider as "docupost" | "letterstream";
+    const info = selfPosted ? { label: SELF_LABEL, portalUrl: "", needsPdfUrl: false } : PROVIDER_INFO[provider];
+    // What will really be sent: a vendor's return receipt is the electronic one, the counter's is the green card.
+    deliveryMethod = selfPosted ? selfDeliveryMethod(deliveryMethod) : actualDeliveryMethod(provider, deliveryMethod);
 
     // ── 4. Render, store if the vendor fetches by URL, submit ──
     const { bytes, pageCount } = await renderLetterPdf({ subject, body: letterBody, sender, recipient });
@@ -84,8 +89,8 @@ Deno.serve(async (req) => {
       deliveryMethod,
       pageCount,
       includeReturnEnvelope: !!includeReturnEnvelope,
-      mailProvider: provider,
-      letterstreamPortalUrl: info.portalUrl,
+      mailProvider: selfPosted ? "self" : provider,
+      ...(info.portalUrl ? { letterstreamPortalUrl: info.portalUrl } : {}),
       sentBy: user.email || user.id,
       createdAt: startedAt,
       status: "approved",
@@ -100,6 +105,31 @@ Deno.serve(async (req) => {
       const recorded = await saveMailRecord(tenantId, user.id, record).catch((e) => { console.error("Could not save the mail record:", e); return false; });
       return { record, recorded };
     };
+
+    // ── 4a. Print and post: keep the letter, tell whoever posts it, and stop ──
+    if (selfPosted) {
+      let path: string;
+      try {
+        path = await storePrintPack(tenantId, recordId, bytes);
+      } catch (e) {
+        console.error("Could not store the print pack:", e);
+        const msg = `The letter could not be saved for printing: ${String(e)}`;
+        return jsonResponse({ error: msg, ...(await settle("failed", msg)) }, 500);
+      }
+      let emailedTo: string | null = null;
+      let emailNote = "";
+      if (acct.poster_email) {
+        const sent = await emailPrintPack({
+          to: { email: acct.poster_email, name: acct.poster_name || undefined },
+          buildingName: sender.name, subject: String(subject), recipientName: recipient.name, deliveryMethod, path, askedBy: user.email || "The board",
+        }).catch((e) => ({ ok: false, status: 0, error: String(e) }));
+        if (sent.ok) emailedTo = acct.poster_name || acct.poster_email;
+        else { console.error("Could not email the print pack:", sent.error); emailNote = ` The email to ${acct.poster_name || acct.poster_email} did not go out; send it from the letter's print pack.`; }
+      }
+      const message = `Print pack made${emailedTo ? ` and emailed to ${emailedTo}` : ""}. Not mailed yet: it counts as mailed once the posting is recorded.${emailNote}`;
+      const saved = await settle("to-post", message, { printPackPath: path, ...(emailedTo ? { printPackEmailedTo: emailedTo } : {}) });
+      return jsonResponse({ success: true, provider: "self", providerLabel: SELF_LABEL, jobId: null, status: "to-post", awaitingPayment: false, portalUrl: null, pageCount, deliveryMethod, message, ...saved });
+    }
 
     let pdfUrl: string | undefined;
     if (info.needsPdfUrl) {

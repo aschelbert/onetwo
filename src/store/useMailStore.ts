@@ -4,11 +4,12 @@ import type {
   MailRecord,
   MailingSettings,
   MailDeliveryMethod,
+  MailPhoto,
   MailProviderId,
   MailStatus,
   PostalAddress,
 } from '@/types/mail';
-import { MAIL_ENDED, MAIL_PROVIDERS, calculateMailingCost, cleanTrackingNumber, effectiveDeliveryMethod, formatMailStatus, mailProviderLabel } from '@/types/mail';
+import { MAIL_ENDED, MAIL_PROVIDERS, calculateMailingCost, cleanTrackingNumber, effectiveDeliveryMethod, formatDeliveryMethod, formatMailStatus, isSelfPosted, mailProviderLabel } from '@/types/mail';
 import { useAuthStore } from './useAuthStore';
 import { getActiveTenantId, isBackendEnabled } from '@/lib/supabase';
 import * as svc from '@/lib/services/mailRecords';
@@ -19,7 +20,7 @@ import { supabase } from '@/lib/supabase';
 import { generateLocalId } from '@/lib/generateId';
 
 /** What the board sees when a letter is sent without the building's mail account on file. */
-export const MAIL_NOT_CONNECTED = "The building's mail account isn't connected. Connect DocuPost or LetterStream under Settings → Mailing.";
+export const MAIL_NOT_CONNECTED = "The building hasn't chosen how its letters go out. Choose print and post, DocuPost or LetterStream under Settings → Mailing.";
 
 /** The connect-mail-provider function's answer. */
 interface MailProviderStatus {
@@ -31,6 +32,8 @@ interface MailProviderStatus {
   fundsLowAt?: string | null;
   balanceCents?: number | null;
   balanceRecordedAt?: string | null;
+  posterName?: string | null;
+  posterEmail?: string | null;
   portalUrl: string | null;
   signupUrl: string | null;
   providers?: { id: MailProviderId; signupUrl: string | null }[];
@@ -56,6 +59,18 @@ interface MailState {
   /** Save the building's own vendor credentials (board only). Resolves to a note when saved but not yet verified. */
   connectMailProvider: (provider: MailProviderId, creds: MailCredentials) => Promise<{ note?: string }>;
   disconnectMailProvider: () => Promise<void>;
+  /** The building prints and posts its own letters: no vendor, no credentials (board only). */
+  choosePrintAndPost: () => Promise<void>;
+  /** Print and post: who is emailed every print pack; empty values clear it. */
+  setMailPoster: (name: string, email: string) => Promise<void>;
+  /** Print and post: a short-lived link to the letter's PDF. Null in demo mode, where no PDF is made. */
+  printPackUrl: (id: string) => Promise<string | null>;
+  /** Print and post: email the print pack to the named poster, or to `to` for this letter only. Resolves to who it went to. */
+  emailPrintPack: (id: string, to?: { name?: string; email: string }) => Promise<string>;
+  /** Print and post: the letter went to the Post Office. From here on it counts as mailed. */
+  markPosted: (id: string, posting: { trackingNumber?: string; date: string; postedBy: string }) => Promise<void>;
+  /** Print and post: file (or remove, with null) the photo of the signed green card. */
+  setGreenCard: (id: string, photo: MailPhoto | null) => Promise<void>;
   /** The building's letters from mail_records (board, manager and account owner only). */
   loadMailRecords: (tenantId?: string) => Promise<void>;
   /**
@@ -97,6 +112,8 @@ const DEFAULT_SETTINGS: MailingSettings = {
   mailFundsLowAt: '',
   mailBalanceCents: null,
   mailBalanceRecordedAt: '',
+  mailPosterName: '',
+  mailPosterEmail: '',
   letterstreamPartnerUrl: '',
   senderAddress: {
     line1: '1234 Constitution Avenue NW',
@@ -121,6 +138,8 @@ function fromStatus(s: MailProviderStatus): Partial<MailingSettings> {
     mailFundsLowAt: s.fundsLowAt || '',
     mailBalanceCents: s.balanceCents ?? null,
     mailBalanceRecordedAt: s.balanceRecordedAt || '',
+    mailPosterName: s.posterName || '',
+    mailPosterEmail: s.posterEmail || '',
     letterstreamPartnerUrl: partner || '',
   };
 }
@@ -128,8 +147,8 @@ function fromStatus(s: MailProviderStatus): Partial<MailingSettings> {
 const mask = (s: string) => `••••${s.slice(-4)}`;
 
 /** The connection fields, cleared: what a building looks like before any vendor is connected. */
-export const NO_MAIL_CONNECTION: Pick<MailingSettings, 'mailConnected' | 'mailProvider' | 'mailCredentialMasked' | 'mailConnectedAt' | 'mailStatus' | 'mailFundsLowAt' | 'mailBalanceCents' | 'mailBalanceRecordedAt'> = {
-  mailConnected: false, mailProvider: '', mailCredentialMasked: '', mailConnectedAt: '', mailStatus: '', mailFundsLowAt: '', mailBalanceCents: null, mailBalanceRecordedAt: '',
+export const NO_MAIL_CONNECTION: Pick<MailingSettings, 'mailConnected' | 'mailProvider' | 'mailCredentialMasked' | 'mailConnectedAt' | 'mailStatus' | 'mailFundsLowAt' | 'mailBalanceCents' | 'mailBalanceRecordedAt' | 'mailPosterName' | 'mailPosterEmail'> = {
+  mailConnected: false, mailProvider: '', mailCredentialMasked: '', mailConnectedAt: '', mailStatus: '', mailFundsLowAt: '', mailBalanceCents: null, mailBalanceRecordedAt: '', mailPosterName: '', mailPosterEmail: '',
 };
 
 /** Swap in the server's copy of a letter, or add it. */
@@ -205,6 +224,103 @@ export const useMailStore = create<MailState>()(persist((set, get) => ({
     set(s => ({ mailingSettings: { ...s.mailingSettings, ...NO_MAIL_CONNECTION } }));
   },
 
+  choosePrintAndPost: async () => {
+    if (!supabase) {
+      set(s => ({ mailingSettings: { ...s.mailingSettings, ...NO_MAIL_CONNECTION, mailConnected: true, mailProvider: 'self', mailConnectedAt: new Date().toISOString(), mailStatus: 'verified' } }));
+      return;
+    }
+    const { data, error } = await supabase.functions.invoke('connect-mail-provider', { body: { action: 'connect', provider: 'self' } });
+    if (error || !data || data.error) throw new Error(data?.error || error?.message || 'Could not save the choice to print and post');
+    set(s => ({ mailingSettings: { ...s.mailingSettings, ...fromStatus(data as MailProviderStatus) } }));
+  },
+
+  setMailPoster: async (name, email) => {
+    if (!supabase) {
+      set(s => ({ mailingSettings: { ...s.mailingSettings, mailPosterName: name.trim(), mailPosterEmail: email.trim() } }));
+      return;
+    }
+    const { data, error } = await supabase.functions.invoke('connect-mail-provider', { body: { action: 'set-poster', name, email } });
+    let failure = data?.error ? data : null;
+    if (error && !failure) { try { failure = await (error as { context?: Response }).context?.json?.(); } catch { /* no body to read */ } }
+    if (error || failure) throw new Error(failure?.error || error?.message || 'Could not save who posts the letters');
+    set(s => ({ mailingSettings: { ...s.mailingSettings, ...fromStatus(data as MailProviderStatus) } }));
+  },
+
+  printPackUrl: async (id) => {
+    if (!supabase) return null;
+    const { data, error } = await supabase.functions.invoke('mail-print-pack', { body: { action: 'link', recordId: id } });
+    let failure = data?.error ? data : null;
+    if (error && !failure) { try { failure = await (error as { context?: Response }).context?.json?.(); } catch { /* no body to read */ } }
+    if (error || failure || !data?.url) throw new Error(failure?.error || error?.message || 'The letter could not be opened');
+    return data.url as string;
+  },
+
+  emailPrintPack: async (id, to) => {
+    if (!supabase) {
+      const who = to?.name || to?.email || get().mailingSettings.mailPosterName || get().mailingSettings.mailPosterEmail;
+      if (!who) throw new Error("Name who posts the building's letters, or give an address to send this one to");
+      set(s => ({ mailRecords: s.mailRecords.map(r => r.id === id ? { ...r, printPackEmailedTo: who } : r) }));
+      return `${who} (demo, nothing was sent)`;
+    }
+    const { data, error } = await supabase.functions.invoke('mail-print-pack', { body: { action: 'email', recordId: id, email: to?.email, name: to?.name } });
+    let failure = data?.error ? data : null;
+    if (error && !failure) { try { failure = await (error as { context?: Response }).context?.json?.(); } catch { /* no body to read */ } }
+    if (error || failure) throw new Error(failure?.error || error?.message || 'The email could not be sent');
+    if (data.record) set(s => ({ mailRecords: withRecord(s.mailRecords, data.record as MailRecord) }));
+    return String(data.emailedTo || 'the poster');
+  },
+
+  markPosted: async (id, posting) => {
+    const rec = get().mailRecords.find(r => r.id === id);
+    if (!rec) throw new Error('That letter is no longer on the list.');
+    if (rec.status !== 'to-post') throw new Error('This letter is already recorded as posted.');
+    const typed = (posting.trackingNumber ?? '').trim();
+    const tracking = typed ? cleanTrackingNumber(typed) : '';
+    const tracked = rec.deliveryMethod !== 'first-class';
+    if (typed && !tracking) throw new Error("That doesn't look like a USPS tracking number. It is the long number on the Post Office receipt.");
+    if (tracked && !tracking) throw new Error('Enter the USPS tracking number from the Post Office receipt.');
+    const postedBy = posting.postedBy.trim();
+    if (!postedBy) throw new Error('Say who posted it.');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(posting.date) || posting.date > new Date(Date.now() + 86400_000).toISOString().slice(0, 10)) throw new Error('Enter the day it was posted.');
+    const who = useAuthStore.getState().currentUser?.name || 'Board';
+    // Midday keeps it on that day in every US time zone.
+    const when = new Date(`${posting.date}T12:00:00`).toISOString();
+    const next: MailRecord = {
+      ...rec,
+      status: 'mailed',
+      sentAt: when,
+      postedBy,
+      trackingNumber: tracking || undefined,
+      statusHistory: [...rec.statusHistory, { status: 'mailed', timestamp: when, source: 'board', detail: `Posted by ${postedBy}${tracking ? `, USPS tracking ${tracking}` : ''}. Recorded by ${who}.` }],
+    };
+    const tid = getActiveTenantId();
+    if (isBackendEnabled && tid && !(await svc.updateMailRecord(tid, next))) throw new Error('The posting could not be saved. Check your connection and try again.');
+    set(s => ({ mailRecords: withRecord(s.mailRecords, next) }));
+    if (rec.caseId) {
+      useIssuesStore.getState().addTrailEntry(rec.caseId, {
+        type: 'notice_sent',
+        date: when,
+        actor: 'Board',
+        summary: `Posted "${rec.templateName}" by ${formatDeliveryMethod(rec.deliveryMethod)} to ${rec.recipient.name}`,
+        details: `Taken to the Post Office by ${postedBy}${tracking ? ` | USPS tracking ${tracking}` : ''} | Postage paid by the building at the counter`,
+      });
+    }
+  },
+
+  setGreenCard: async (id, photo) => {
+    const rec = get().mailRecords.find(r => r.id === id);
+    if (!rec) throw new Error('That letter is no longer on the list.');
+    const who = useAuthStore.getState().currentUser?.name || 'Board';
+    const next: MailRecord = {
+      ...rec,
+      greenCard: photo ?? undefined,
+      statusHistory: [...rec.statusHistory, { status: rec.status, timestamp: new Date().toISOString(), source: 'board', detail: photo ? `Signed green card filed by ${who}` : `Green card photo removed by ${who}` }],
+    };
+    const tid = getActiveTenantId();
+    if (isBackendEnabled && tid && !(await svc.updateMailRecord(tid, next))) throw new Error('The photo could not be saved to the letter. Check your connection and try again.');
+    set(s => ({ mailRecords: withRecord(s.mailRecords, next) }));
+  },
+
   loadMailRecords: async (tenantId) => {
     const tid = tenantId ?? getActiveTenantId();
     if (!isBackendEnabled || !tid) return;
@@ -236,7 +352,7 @@ export const useMailStore = create<MailState>()(persist((set, get) => ({
     if (update.status && update.status !== rec.status) {
       next.status = update.status;
       next.deliveredAt = update.status === 'delivered' ? when : undefined;
-      history.push({ status: update.status, timestamp: when, source: 'board', detail: `Marked ${formatMailStatus(update.status).toLowerCase()} by ${who}, from the vendor's tracking` });
+      history.push({ status: update.status, timestamp: when, source: 'board', detail: `Marked ${formatMailStatus(update.status).toLowerCase()} by ${who}, from ${isSelfPosted(rec.mailProvider) ? 'USPS' : "the vendor's"} tracking` });
     }
     if (history.length === rec.statusHistory.length) return;
     next.statusHistory = history;
@@ -275,6 +391,7 @@ export const useMailStore = create<MailState>()(persist((set, get) => ({
     const now = new Date().toISOString();
     const id = generateLocalId('mr_');
     const vendor = mailProviderLabel(settings);
+    const selfPosted = isSelfPosted(settings.mailProvider);
     const portalUrl = settings.mailProvider ? MAIL_PROVIDERS[settings.mailProvider].portalUrl : '';
     const sender = resolveSender();
     const recipient = { name: params.recipient.name, address: normalizeAddress(params.recipient.address) };
@@ -361,30 +478,49 @@ export const useMailStore = create<MailState>()(persist((set, get) => ({
         throw new Error(errorMsg);
       }
 
-      const status: MailStatus = data.status === 'awaiting-payment' ? 'awaiting-payment' : 'submitted';
-      advanceStatus(status, data.message || `Submitted to the building's ${vendor} account`, {
-        sentAt: new Date().toISOString(),
-        letterstreamJobId: data.jobId || undefined,
-        letterstreamPortalUrl: data.portalUrl || portalUrl,
-        pageCount: data.pageCount || params.pageCount,
-      });
+      if (data.status === 'to-post') {
+        // Print and post: the letter is ready to print, and nothing has gone out yet.
+        advanceStatus('to-post', data.message || 'Print pack made. Not mailed yet.', { pageCount: data.pageCount || params.pageCount });
+      } else {
+        const status: MailStatus = data.status === 'awaiting-payment' ? 'awaiting-payment' : 'submitted';
+        advanceStatus(status, data.message || `Submitted to the building's ${vendor} account`, {
+          sentAt: new Date().toISOString(),
+          letterstreamJobId: data.jobId || undefined,
+          letterstreamPortalUrl: data.portalUrl || portalUrl,
+          pageCount: data.pageCount || params.pageCount,
+        });
+      }
       // The vendor took the letter, so the account has funds; and the server's record is the one to keep.
       set(s => ({
-        mailingSettings: { ...s.mailingSettings, mailFundsLowAt: '', mailStatus: 'verified' },
+        mailingSettings: selfPosted ? s.mailingSettings : { ...s.mailingSettings, mailFundsLowAt: '', mailStatus: 'verified' },
         mailRecords: data.record && data.recorded ? withRecord(s.mailRecords, { ...(data.record as MailRecord), cost: (data.record as MailRecord).cost?.totalCents ? (data.record as MailRecord).cost : cost }) : s.mailRecords,
       }));
     } else {
       // Demo mode: nothing is printed; say so.
       await new Promise(res => setTimeout(res, 400));
+      if (selfPosted) advanceStatus('to-post', 'Print pack made (demo, no PDF is made). Not mailed yet: it counts as mailed once the posting is recorded.');
+      else {
       const demoStatus: MailStatus = settings.mailProvider === 'letterstream' ? 'awaiting-payment' : 'submitted';
       advanceStatus(demoStatus, `Submitted to the building's ${vendor} account (demo, nothing was sent)`, {
         sentAt: new Date().toISOString(),
         letterstreamJobId: generateLocalId(`${settings.mailProvider === 'letterstream' ? 'ls' : 'dp'}_demo_`),
         letterstreamPortalUrl: portalUrl,
       });
+      }
     }
 
-    // Add Decision Trail entry
+    // Add Decision Trail entry. A letter the building posts itself is not sent yet: the trail says so,
+    // and gets its "posted" entry when the posting is recorded (markPosted).
+    if (selfPosted) {
+      useIssuesStore.getState().addTrailEntry(params.caseId, {
+        type: 'note_added',
+        date: new Date().toISOString(),
+        actor: 'Board',
+        summary: `"${params.templateName}" to ${params.recipient.name} is ready to print and post. Not mailed yet.`,
+        details: `Delivery method: ${formatDeliveryMethod(deliveryMethod)} | The building posts it and pays the Post Office; it counts as sent once the posting is recorded in the Outbox.`,
+      });
+      return get().mailRecords.find(r => r.id === id)!;
+    }
     useIssuesStore.getState().addTrailEntry(params.caseId, {
       type: 'notice_sent',
       date: new Date().toISOString(),
@@ -397,9 +533,10 @@ export const useMailStore = create<MailState>()(persist((set, get) => ({
   },
 }), {
   name: 'onetwo-mail',
-  version: 5,
+  version: 6,
   // v2 kept a Stripe card on file; v3 a LetterStream connection; v4 any vendor (DocuPost or LetterStream);
-  // v5 adds the vendor balance, and letters load from the building's record rather than this browser.
+  // v5 adds the vendor balance, and letters load from the building's record rather than this browser;
+  // v6 adds print and post (who is emailed each print pack).
   migrate: (persisted, version) => {
     const p = (persisted ?? {}) as { mailingSettings?: Record<string, unknown>; mailRecords?: MailRecord[] };
     const old = p.mailingSettings ?? {};

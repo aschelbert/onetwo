@@ -1,15 +1,18 @@
 import { useState } from 'react';
 import { useMailStore } from '@/store/useMailStore';
 import { useBuildingStore } from '@/store/useBuildingStore';
-import { DEFAULT_MAIL_PROVIDER, ESTIMATE_NOTE, MAIL_PROVIDERS, deliveryMethodsFor, effectiveDeliveryMethod, estimatedBalance, formatDeliveryMethod, initialMailProvider, isMailProviderAvailable, pricingFor } from '@/types/mail';
+import { PosterCard } from '@/features/mail/PrintAndPost';
+import { ESTIMATE_NOTE, MAIL_OPTION_IDS, MAIL_PROVIDERS, SELF_ESTIMATE_NOTE, SELF_POSTED, deliveryMethodsFor, effectiveDeliveryMethod, estimatedBalance, formatDeliveryMethod, initialMailProvider, isMailProviderAvailable, pricingFor } from '@/types/mail';
 import type { MailDeliveryMethod, MailProviderId } from '@/types/mail';
 import MailHistory from './MailHistory';
 
 const usd = (cents: number) => `$${(cents / 100).toFixed(2)}`;
-const PROVIDER_IDS: MailProviderId[] = ['docupost', 'letterstream'];
+const TAG: Record<MailProviderId, string> = { self: 'Free · no account', docupost: 'Mails it for you', letterstream: '' };
 
 /**
- * The building's own account with a printed-mail vendor. The board opens the
+ * How the building's letters go out. Print and post: the building prints
+ * each letter and posts it itself, paying the Post Office. Or
+ * the building's own account with a printed-mail vendor. The board opens the
  * account (DocuPost in minutes, or LetterStream through our partner link),
  * pastes its credentials here, and the vendor bills the building directly for
  * every letter. No card is kept by the app and no postage goes through our
@@ -34,6 +37,15 @@ export default function MailingSettingsTab() {
   const signupUrl = provider === 'letterstream' ? settings.letterstreamPartnerUrl : chosen.signupUrl;
   const needsApiId = chosen.credentials.includes('apiId');
   const pricing = pricingFor(connected ? settings.mailProvider : provider);
+  const onSelf = connected && !!current?.selfPosted;
+  const shown = connected && current ? current : chosen;
+
+  const handlePrintAndPost = async () => {
+    setLoading(true); setError(''); setNote('');
+    try { await mailStore.choosePrintAndPost(); }
+    catch (err) { setError(err instanceof Error ? err.message : String(err)); }
+    finally { setLoading(false); }
+  };
 
   // Only what the connected vendor really offers; a saved default it does not offer shows as what it would send.
   const methods = deliveryMethodsFor(connected ? settings.mailProvider : '');
@@ -78,7 +90,7 @@ export default function MailingSettingsTab() {
   };
 
   const handleDisconnect = async () => {
-    if (!confirm(`Disconnect the building's ${current?.label ?? 'mail'} account? Letters can't be mailed from the app until an account is connected again. The account itself, and anything already in it, stays as it is at the vendor.`)) return;
+    if (!confirm(onSelf ? "Stop printing and posting from the app? Letters already made stay in the Outbox and on the record. New letters can't go out by mail until you choose again." : `Disconnect the building's ${current?.label ?? 'mail'} account? Letters can't be mailed from the app until an account is connected again. The account itself, and anything already in it, stays as it is at the vendor.`)) return;
     setLoading(true);
     setError('');
     setNote('');
@@ -100,7 +112,7 @@ export default function MailingSettingsTab() {
         <div className="flex items-center justify-between">
           <div>
             <h4 className="text-sm font-bold text-ink-900">Physical Mail Integration</h4>
-            <p className="text-xs text-ink-500 mt-0.5">The building's own account with {current ? current.label : 'DocuPost or LetterStream'}, billed by the vendor, no markup from ONE two</p>
+            <p className="text-xs text-ink-500 mt-0.5">{onSelf ? 'The building prints and posts its own letters and pays the Post Office; nothing is billed by ONE two' : `The building's own account with ${current ? current.label : 'a mail vendor'}, billed by the vendor, no markup from ONE two`}</p>
           </div>
           <div className="flex items-center gap-2">
             <span className={`inline-block w-2 h-2 rounded-full ${settings.enabled ? 'bg-emerald-500' : 'bg-ink-300'}`} />
@@ -130,7 +142,19 @@ export default function MailingSettingsTab() {
       {/* Vendor account */}
       <div className="bg-white border border-ink-200 rounded-xl p-5" data-testid="mail-account">
         <h4 className="text-[10px] font-bold text-ink-400 uppercase tracking-widest mb-3">Mail Account</h4>
-        {connected && current ? (
+        {onSelf ? (
+          <div className="space-y-3" data-testid="mail-print-and-post">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-medium text-ink-900">Print and post · on</p>
+                <p className="text-xs text-ink-500">The building prints and posts its own letters{settings.mailConnectedAt ? ` · since ${new Date(settings.mailConnectedAt).toLocaleDateString()}` : ''}</p>
+              </div>
+              <button onClick={handleDisconnect} disabled={loading} className="text-xs text-red-400 hover:text-red-600 font-medium disabled:opacity-50">Stop using print and post</button>
+            </div>
+            <p className="text-xs text-ink-500">A letter sent from the app is made ready to print and waits in the Board Room Outbox under "To print and post". Someone posts it, the building pays the Post Office, and the letter counts as mailed once its tracking number and date are recorded. To have a vendor mail letters instead, stop here and choose DocuPost.</p>
+            <PosterCard />
+          </div>
+        ) : connected && current ? (
           <div className="space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">
@@ -200,22 +224,28 @@ export default function MailingSettingsTab() {
         ) : (
           <div className="space-y-4">
             <p className="text-sm text-ink-600">
-              The building needs its own account with a mail vendor. The vendor bills the building directly for each letter, so there is no card to keep here and no postage on anyone else's books.
+              Choose how the building's letters go out: print and post them itself, or its own account with a mail vendor. Either way the building pays for its own postage, at the Post Office or to the vendor, so there is no card to keep here and no postage on anyone else's books.
             </p>
-            <div role="radiogroup" aria-label="Mail vendor" className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {PROVIDER_IDS.map(id => {
+            <div role="radiogroup" aria-label="How letters go out" className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {MAIL_OPTION_IDS.map(id => {
                 const p = MAIL_PROVIDERS[id];
                 const on = provider === id;
                 const open = isMailProviderAvailable(id);
                 return (
                   <button key={id} type="button" role="radio" aria-checked={on} disabled={!open} onClick={() => { setProvider(id); setApiId(''); setApiKey(''); setError(''); }}
                     className={`text-left rounded-xl border px-4 py-3 ${open ? '' : 'cursor-not-allowed opacity-60 '}${on ? 'border-accent-500 bg-accent-50' : 'border-ink-200 hover:border-ink-300'}`}>
-                    <p className="text-sm font-semibold text-ink-900">{p.label}{id === DEFAULT_MAIL_PROVIDER && <span className="ml-2 text-[10px] font-bold uppercase tracking-wide text-accent-600">Recommended</span>}{!open && p.comingLabel && <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-700">{p.comingLabel}</span>}</p>
+                    <p className="text-sm font-semibold text-ink-900">{id === SELF_POSTED ? 'Print and post them ourselves' : p.label}{open && TAG[id] && <span className="ml-2 text-[10px] font-bold uppercase tracking-wide text-accent-600">{TAG[id]}</span>}{!open && p.comingLabel && <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-700">{p.comingLabel}</span>}</p>
                     <p className="text-xs text-ink-500 mt-0.5">{p.tagline}</p>
                   </button>
                 );
               })}
             </div>
+            {chosen.selfPosted ? (
+              <div className="flex flex-wrap items-center gap-3">
+                <button onClick={() => void handlePrintAndPost()} disabled={loading} className="px-5 py-2 bg-red-500 hover:bg-red-600 text-white rounded-lg text-sm font-semibold disabled:opacity-50">{loading ? 'Saving…' : 'Use print and post'}</button>
+                <span className="text-xs text-ink-500">Nothing to sign up for. Each letter becomes a PDF to print; someone posts it and the board records the tracking number.</span>
+              </div>
+            ) : (
             <ol className="text-xs text-ink-600 list-decimal pl-5 space-y-1">
               <li>
                 Open the account{' '}
@@ -227,10 +257,11 @@ export default function MailingSettingsTab() {
               <li>In {chosen.label}, go to <span className="font-medium">{chosen.credentialHint}</span> and copy {needsApiId ? 'the API ID and API key' : 'the API token'}.</li>
               <li>Paste {needsApiId ? 'them' : 'it'} below.</li>
             </ol>
+            )}
           </div>
         )}
 
-        {(showConnect || !connected) && (
+        {(showConnect || !connected) && !chosen.selfPosted && (
           <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
             {needsApiId && (
               <div>
@@ -268,8 +299,8 @@ export default function MailingSettingsTab() {
 
       {/* Pricing Table */}
       <div className="bg-white border border-ink-200 rounded-xl p-5">
-        <h4 className="text-[10px] font-bold text-ink-400 uppercase tracking-widest mb-3">Estimated Postage · {(connected && current ? current : chosen).label}</h4>
-        <p className="text-xs text-ink-500 mb-3">{ESTIMATE_NOTE} The exact price shows in the building's {(connected && current ? current : chosen).label} account before anything is mailed.</p>
+        <h4 className="text-[10px] font-bold text-ink-400 uppercase tracking-widest mb-3">Estimated Postage · {shown.label}</h4>
+        <p className="text-xs text-ink-500 mb-3">{shown.selfPosted ? SELF_ESTIMATE_NOTE : `${ESTIMATE_NOTE} The exact price shows in the building's ${shown.label} account before anything is mailed.`}</p>
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-ink-100">

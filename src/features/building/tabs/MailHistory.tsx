@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useMailStore } from '@/store/useMailStore';
-import { MAIL_ENDED, MAIL_PROVIDERS, formatDeliveryMethod, formatMailStatus, hasReturnReceipt, uspsTrackingUrl } from '@/types/mail';
+import { MAIL_ENDED, MAIL_NOT_OUT, MAIL_PROVIDERS, formatDeliveryMethod, formatMailStatus, hasReturnReceipt, isSelfPosted, uspsTrackingUrl } from '@/types/mail';
+import { PrintPack } from '@/features/mail/PrintAndPost';
 import type { MailRecord, MailStatus } from '@/types/mail';
 
 /** What a board member can read off the vendor's tracking and record here. */
@@ -10,6 +11,7 @@ const TONE: Partial<Record<MailStatus, string>> = {
   failed: 'bg-red-50 text-red-700 border-red-200',
   returned: 'bg-red-50 text-red-700 border-red-200',
   'awaiting-payment': 'bg-amber-50 text-amber-800 border-amber-200',
+  'to-post': 'bg-amber-50 text-amber-800 border-amber-200',
 };
 const day = (iso?: string) => (iso ? new Date(iso).toLocaleDateString() : '');
 const today = () => new Date().toISOString().slice(0, 10);
@@ -19,16 +21,19 @@ const today = () => new Date().toISOString().slice(0, 10);
  * the building's record, not this browser). Opening one shows where it
  * stands. LetterStream answers a status call; DocuPost has no status API, so
  * the board copies the USPS tracking number from the letter's page there and
- * marks the outcome, and the app links straight to USPS from then on.
+ * marks the outcome, and the app links straight to USPS from then on. A
+ * letter the building posts itself opens its print pack instead: it has not
+ * gone out, and is not counted as sent, until its posting is recorded.
  */
 export default function MailHistory() {
   const records = useMailStore(s => s.mailRecords);
   const [open, setOpen] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
 
-  const sent = records.filter(r => r.status !== 'failed' && r.status !== 'draft' && r.status !== 'approved');
+  const sent = records.filter(r => !MAIL_NOT_OUT.includes(r.status));
+  const toPost = records.filter(r => r.status === 'to-post');
   const totalCostCents = sent.reduce((sum, r) => sum + (r.cost?.totalCents ?? 0), 0);
-  const untracked = sent.filter(r => !MAIL_ENDED.includes(r.status) && !r.trackingNumber && r.deliveryMethod !== 'first-class' && r.mailProvider && !MAIL_PROVIDERS[r.mailProvider].hasStatusApi);
+  const untracked = sent.filter(r => !MAIL_ENDED.includes(r.status) && !r.trackingNumber && r.deliveryMethod !== 'first-class' && r.mailProvider && !isSelfPosted(r.mailProvider) && !MAIL_PROVIDERS[r.mailProvider].hasStatusApi);
   const shown = showAll ? records : records.slice(0, 8);
 
   return (
@@ -48,6 +53,11 @@ export default function MailHistory() {
               <p className="text-xs text-ink-500">Estimated Postage</p>
             </div>
           </div>
+          {toPost.length > 0 && (
+            <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2" data-testid="mail-to-post">
+              {toPost.length} {toPost.length === 1 ? 'letter is' : 'letters are'} ready to print and post, and not mailed yet. Open {toPost.length === 1 ? 'it' : 'each'} below to print it and record the posting.
+            </p>
+          )}
           {untracked.length > 0 && (
             <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2" data-testid="mail-untracked">
               {untracked.length} certified {untracked.length === 1 ? 'letter has' : 'letters have'} no tracking number recorded yet. Open {untracked.length === 1 ? 'it' : 'each'} below and copy the number from the vendor, so the proof of mailing sits with the building's record.
@@ -66,7 +76,7 @@ export default function MailHistory() {
                     <span className="block text-xs text-ink-400 mt-0.5">est. ${((r.cost?.totalCents ?? 0) / 100).toFixed(2)}</span>
                   </span>
                 </button>
-                {open === r.id && <Detail r={r} />}
+                {open === r.id && (isSelfPosted(r.mailProvider) ? <div className="mb-3 rounded-lg bg-mist-50 border border-mist-200 p-3"><PrintPack record={r} /></div> : <Detail r={r} />)}
               </li>
             ))}
           </ul>

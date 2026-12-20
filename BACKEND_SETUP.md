@@ -324,10 +324,26 @@ supabase functions deploy send-marketing-confirmations --no-verify-jwt
 Deploy the app (the `/confirm-email` page) before applying the migration in
 production, so the first confirmation emails do not link to a missing page.
 
-### Printed Mail (DocuPost or LetterStream)
+### Printed Mail (print and post, DocuPost or LetterStream)
 
-Printed letters go through a vendor the **building** holds its own account with and pays
-directly. The platform never charges a card for postage. Two vendors are wired in:
+The building pays for its own postage, always: at the Post Office, or to a vendor it
+holds its own account with. The platform never charges a card for postage.
+
+- **Print and post** (no vendor, no account): `mail_provider_accounts.provider = 'self'`
+  with an empty `api_key`. `send-mail` renders the letter, keeps the PDF in the private
+  `mail-letters` bucket under `<tenant>/print-packs/<record id>.pdf` (kept, not pruned
+  like the vendors' copies) and saves the letter as `to-post`. If the board named who
+  posts the letters (`poster_name` / `poster_email`, action `set-poster`), that person
+  is emailed a 7-day link and the Post Office steps. `mail-print-pack` hands the board a
+  10-minute link to the PDF, or emails the pack again. A board member then records the
+  USPS tracking number, the date and who posted it; only then is the letter `mailed`.
+  The signed green card (PS Form 3811) is photographed into the `building-photos`
+  bucket and attached to the letter. Migration: `20261224120000_print_and_post.sql`.
+  New function: `mail-print-pack` (`verify_jwt = true`).
+
+Two vendors are wired in. LetterStream is closed to new buildings for now
+(`closed: true` in `_shared/mailProvider.ts` and `src/types/mail.ts`) until it
+confirms each building can hold its own account; a building already on it keeps it.
 
 - **DocuPost** (recommended): the board opens an account at docupost.com, adds funds
   (from $10) and pastes the API token from Account settings → Developer. Public API,
