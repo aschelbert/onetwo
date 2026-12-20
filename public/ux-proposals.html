@@ -227,11 +227,11 @@
 <nav class="proposal-nav">
   <h1>UX Proposals</h1>
   <div class="proposal-tabs">
-    <button class="proposal-tab active" onclick="show('nav')">Navigation</button>
-    <button class="proposal-tab" onclick="show('today')">Today View</button>
-    <button class="proposal-tab" onclick="show('cases')">Cases</button>
-    <button class="proposal-tab" onclick="show('building')">Building</button>
-    <button class="proposal-tab" onclick="show('terms')">Terminology</button>
+    <button class="proposal-tab active" data-show="nav">Navigation</button>
+    <button class="proposal-tab" data-show="today">Today View</button>
+    <button class="proposal-tab" data-show="cases">Cases</button>
+    <button class="proposal-tab" data-show="building">Building</button>
+    <button class="proposal-tab" data-show="terms">Terminology</button>
   </div>
 </nav>
 
@@ -775,14 +775,6 @@
 
 </div>
 
-<script>
-function show(id) {
-  document.querySelectorAll('.proposal').forEach(p => p.classList.remove('active'));
-  document.querySelectorAll('.proposal-tab').forEach(t => t.classList.remove('active'));
-  document.getElementById(id).classList.add('active');
-  event.target.classList.add('active');
-  window.scrollTo(0, 0);
-}
-</script>
+<script src="/js/ux-tabs.js"></script>
 </body>
 </html>
