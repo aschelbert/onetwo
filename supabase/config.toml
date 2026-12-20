@@ -92,6 +92,15 @@ verify_jwt = false
 [functions.chargebee-checkout]
 verify_jwt = false
 
+# The one-page signup. checkout-intent is called before an account exists, so
+# there is no sign-in to check: it only ever makes a payment intent for an
+# amount in the price list. checkout-complete checks the signed-in user itself.
+[functions.checkout-intent]
+verify_jwt = false
+
+[functions.checkout-complete]
+verify_jwt = false
+
 [functions.chargebee-portal]
 verify_jwt = false
 
