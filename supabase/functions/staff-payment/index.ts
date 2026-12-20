@@ -18,7 +18,7 @@
 // money. Until payouts are funded by the building, process_payment stays off:
 // it answers 403 unless STAFF_PAYOUTS_ENABLED is "true" for the project.
 
-import { authUser, cors, jsonResponse, membershipIn, restGetOne, restWrite } from "../_shared/supabaseRest.ts";
+import { authUser, callerMembership, cors, jsonResponse, restGetOne, restWrite } from "../_shared/supabaseRest.ts";
 
 const STRIPE_KEY = Deno.env.get("STRIPE_SECRET_KEY") || "";
 const SITE_URL = Deno.env.get("SITE_URL") || "https://app.getonetwo.com";
@@ -72,10 +72,7 @@ Deno.serve(async (req) => {
 
     // Which building, and may they run its payroll? Board members only, the
     // same people the payroll tables let write.
-    if (body.tenantId !== undefined && body.tenantId !== null && !isUuid(body.tenantId)) {
-      return jsonResponse({ error: "Invalid tenantId" }, 400);
-    }
-    const tu = await membershipIn(user.id, body.tenantId || undefined);
+    const tu = await callerMembership(user.id, body.tenantId);
     if (tu?.role !== "board_member") {
       return jsonResponse({ error: "Only board members can manage staff payments" }, 403);
     }

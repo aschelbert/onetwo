@@ -160,7 +160,7 @@ describe('staff-payment: who may call', () => {
   });
 
   it('refuses a tenantId that is not an id', async () => {
-    expect((await pay({ tenantId: `${TENANT_A}&role=eq.board_member` })).status).toBe(400);
+    expect((await pay({ tenantId: `${TENANT_A}&role=eq.board_member` })).status).toBe(403);
     expectNothingDone();
   });
 });

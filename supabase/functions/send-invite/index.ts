@@ -3,6 +3,7 @@
 // Supports single invite or bulk (array of invitees)
 // Zero dependencies — raw fetch
 import { emailConfigured, sendEmail } from "../_shared/email.ts";
+import { callerMembership } from "../_shared/supabaseRest.ts";
 
 const SB_URL = Deno.env.get("SUPABASE_URL") || "";
 const SB_ANON = Deno.env.get("SUPABASE_ANON_KEY") || "";
@@ -63,12 +64,8 @@ Deno.serve(async (req) => {
     const user = await userRes.json();
 
     // Get user's tenant membership — must be board_member or account owner (can_setup)
-    const tuRes = await fetch(
-      `${SB_URL}/rest/v1/tenant_users?user_id=eq.${user.id}&select=tenant_id,role,is_account_owner`,
-      { headers: { "apikey": SB_SERVICE_KEY, "Authorization": `Bearer ${SB_SERVICE_KEY}`, "Accept": "application/json" } }
-    );
-    const tuList = await tuRes.json();
-    const tu = tuList?.[0];
+    const body = await req.json().catch(() => ({}));
+    const tu = await callerMembership(user.id, body.tenantId);
     const isSetupUser = tu && (tu.is_account_owner || tu.role === "board_member" || tu.role === "BOARD_MEMBER");
     if (!tu || !isSetupUser) {
       return new Response(JSON.stringify({ error: "Only board members or account owners can send invitations" }), {
@@ -87,8 +84,6 @@ Deno.serve(async (req) => {
         status: 404, headers: { ...cors, "Content-Type": "application/json" },
       });
     }
-
-    const body = await req.json();
 
     // Normalize to array for bulk support
     const invitees: Array<{ email: string; role: string; unit?: string; roleKey?: string }> =

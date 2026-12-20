@@ -4,6 +4,8 @@
 // refund_unit_invoice posts the same entries the app posts (the charge was
 // wrong: Dr income / Cr bank, anything still open cancelled, invoice void).
 
+import { callerMembership } from "../_shared/supabaseRest.ts";
+
 const SB_URL = Deno.env.get("SUPABASE_URL") || "";
 const SB_ANON = Deno.env.get("SUPABASE_ANON_KEY") || "";
 const SB_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
@@ -55,17 +57,14 @@ Deno.serve(async (req) => {
     const user = await userRes.json();
 
     // Authz: confirm caller is a board_member
-    const tu = await sbQuery("GET", "tenant_users", {
-      "user_id": `eq.${user.id}`,
-      "role": "eq.board_member",
-      "select": "tenant_id",
-    });
-    if (!tu?.tenant_id) {
+    const body = await req.json().catch(() => ({}));
+    const tu = await callerMembership(user.id, body.tenantId);
+    if (tu?.role !== "board_member") {
       return jsonResponse({ error: "Only board members can process refunds" }, 403);
     }
     const tenantId = tu.tenant_id;
 
-    const { invoiceId, reason } = await req.json();
+    const { invoiceId, reason } = body;
     if (!invoiceId) {
       return jsonResponse({ error: "invoiceId is required" }, 400);
     }
