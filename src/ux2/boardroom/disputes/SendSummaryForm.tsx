@@ -51,7 +51,7 @@ export default function SendSummaryForm({ owner, lead, today, inApp, onSend, onB
       </Inner>
       <div>
         <KV label="From">{leadFirst}{lead.title ? `, ${lead.title}` : ''}</KV>
-        <KV label="Where">{inApp ? 'My Unit, with an email that links there' : 'Read out loud by you'}</KV>
+        <KV label="Where">{inApp ? 'Under My Unit. The app does not email one unit, so let them know' : 'Read out loud by you'}</KV>
         <KV label="Answer by">{dayLabel(addDays(today, 2))}</KV>
       </div>
       {inApp ? (
