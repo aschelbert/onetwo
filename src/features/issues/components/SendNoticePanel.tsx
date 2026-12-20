@@ -1,7 +1,7 @@
 import { useState, useMemo } from 'react';
 import type { CaseTrackerCase } from '@/types/issues';
 import type { MailDeliveryMethod, PostalAddress } from '@/types/mail';
-import { ESTIMATE_NOTE, MAIL_PROVIDERS, calculateMailingCost, estimatedBalance, formatDeliveryMethod, getRecommendedDeliveryMethod, hasReturnReceipt, mailProviderLabel, pricingFor } from '@/types/mail';
+import { MAIL_PROVIDERS, calculateMailingCost, effectiveDeliveryMethod, estimatedBalance, formatDeliveryMethod, getRecommendedDeliveryMethod, hasReturnReceipt, isSelfPosted, postageNote, pricingFor } from '@/types/mail';
 import { useLetterStore } from '@/store/useLetterStore';
 import { useMailStore, resolveSender } from '@/store/useMailStore';
 import { toStateCode } from '@/lib/usStates';
@@ -125,12 +125,14 @@ export default function SendNoticePanel({ caseId, caseData, stepIdx, onClose }: 
 
   // The letter goes into the building's own vendor account; without one there is nowhere to send it.
   const mailConnected = mailStore.mailingSettings.mailConnected && !!mailStore.mailingSettings.mailProvider;
-  const vendor = mailProviderLabel(mailStore.mailingSettings);
+  const selfPosted = mailConnected && isSelfPosted(mailStore.mailingSettings.mailProvider);
+  // What this building can really send: at the counter the signed receipt is the green card, at a vendor the electronic one.
+  const deliveryOptions = DELIVERY_OPTIONS.map(o => { const method = effectiveDeliveryMethod(o.method, mailStore.mailingSettings.mailProvider); return { method, label: formatDeliveryMethod(method) }; });
   const PRICING = pricingFor(mailStore.mailingSettings.mailProvider);
   const vendorInfo = mailStore.mailingSettings.mailProvider ? MAIL_PROVIDERS[mailStore.mailingSettings.mailProvider] : null;
   // The vendor does not report its balance: warn from the last refusal and from the balance the board recorded.
-  const fundsLowAt = mailConnected ? mailStore.mailingSettings.mailFundsLowAt : '';
-  const balance = mailConnected ? estimatedBalance(mailStore.mailingSettings, mailStore.mailRecords) : null;
+  const fundsLowAt = mailConnected && !selfPosted ? mailStore.mailingSettings.mailFundsLowAt : '';
+  const balance = mailConnected && !selfPosted ? estimatedBalance(mailStore.mailingSettings, mailStore.mailRecords) : null;
   const mayNotCover = !!balance && balance.remainingCents < cost.totalCents;
   const fundsWarning = mailConnected && vendorInfo && (fundsLowAt || mayNotCover) ? (
     <div className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3" data-testid="send-funds-warning" role="status">
@@ -246,9 +248,9 @@ export default function SendNoticePanel({ caseId, caseData, stepIdx, onClose }: 
           <div>
             <h3 className="text-[10px] font-bold text-ink-400 uppercase tracking-widest mb-2">Delivery Method</h3>
             <div className="space-y-2">
-              {DELIVERY_OPTIONS.map(opt => {
-                const isRecommended = opt.method === recommended.method;
-                const isSelected = opt.method === deliveryMethod;
+              {deliveryOptions.map(opt => {
+                const isRecommended = opt.method === effectiveDeliveryMethod(recommended.method, mailStore.mailingSettings.mailProvider);
+                const isSelected = opt.method === effectiveDeliveryMethod(deliveryMethod, mailStore.mailingSettings.mailProvider);
                 return (
                   <button
                     key={opt.method}
@@ -375,16 +377,14 @@ export default function SendNoticePanel({ caseId, caseData, stepIdx, onClose }: 
               <span className="text-ink-900">${(cost.totalCents / 100).toFixed(2)}</span>
             </div>
             <p className="text-[11px] text-ink-400">
-              {mailConnected
-                ? `${ESTIMATE_NOTE} Billed to ${sender.name}'s ${vendor} account (${mailStore.mailingSettings.mailCredentialMasked || 'connected'}).`
-                : ESTIMATE_NOTE}
+              {postageNote(mailStore.mailingSettings, sender.name)}
             </p>
           </div>
 
           {/* Not connected warning */}
           {!mailConnected && (
             <div className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3">
-              <p className="text-xs text-amber-800 font-medium">The building's mail account isn't connected. A board member connects DocuPost or LetterStream under Settings → Mailing.</p>
+              <p className="text-xs text-amber-800 font-medium">The building hasn't chosen how its letters go out. A board member chooses print and post, or connects DocuPost, under Settings → Mailing.</p>
             </div>
           )}
 
@@ -403,7 +403,7 @@ export default function SendNoticePanel({ caseId, caseData, stepIdx, onClose }: 
               disabled={!selectedTemplate || !mailConnected}
               className="px-5 py-2.5 bg-red-600 hover:bg-red-700 text-white rounded-lg text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              Review & Send — est. ${(cost.totalCents / 100).toFixed(2)}
+              {selfPosted ? 'Review & make the print pack' : 'Review & Send'} — est. ${(cost.totalCents / 100).toFixed(2)}
             </button>
           </div>
           </>) : (
@@ -501,9 +501,7 @@ export default function SendNoticePanel({ caseId, caseData, stepIdx, onClose }: 
                   <span className="text-ink-900">${(cost.totalCents / 100).toFixed(2)}</span>
                 </div>
                 <p className="text-[11px] text-ink-400">
-                  {mailConnected
-                    ? `${ESTIMATE_NOTE} Billed to ${sender.name}'s ${vendor} account (${mailStore.mailingSettings.mailCredentialMasked || 'connected'}).${mailStore.mailingSettings.mailProvider === 'letterstream' ? ' It mails once paid for there, or at once from a prepaid balance.' : ' It is deducted from the prepaid balance when sent.'}`
-                    : ESTIMATE_NOTE}
+                  {postageNote(mailStore.mailingSettings, sender.name)}{mailConnected && !selfPosted ? (mailStore.mailingSettings.mailProvider === 'letterstream' ? ' It mails once paid for there, or at once from a prepaid balance.' : ' It is deducted from the prepaid balance when sent.') : ''}
                 </p>
               </div>
 
@@ -529,7 +527,7 @@ export default function SendNoticePanel({ caseId, caseData, stepIdx, onClose }: 
                   disabled={sending || !mailConnected}
                   className="px-5 py-2.5 bg-red-600 hover:bg-red-700 text-white rounded-lg text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  {sending ? 'Sending...' : `Confirm & Send — est. $${(cost.totalCents / 100).toFixed(2)}`}
+                  {sending ? (selfPosted ? 'Making it…' : 'Sending...') : `${selfPosted ? 'Make the print pack' : 'Confirm & Send'} — est. $${(cost.totalCents / 100).toFixed(2)}`}
                 </button>
               </div>
             </div>

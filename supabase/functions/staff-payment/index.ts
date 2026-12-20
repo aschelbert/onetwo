@@ -1,41 +1,60 @@
 // supabase/functions/staff-payment/index.ts
-// Zero dependencies — raw fetch to Stripe API + Supabase REST API
+// Stripe Express accounts for a building's staff, and transfers to them.
 // Actions: create_staff_account, check_staff_status, process_payment
+//
+// Nothing in the request chooses where money goes or how much. The request
+// names a staff record or a pay run by id; the caller must be a board member
+// of the building it belongs to; the Stripe account comes from that building's
+// payroll_staff row and the amount from its payroll_pay_runs row. This function
+// is also the only writer of payroll_staff.stripe_account_id,
+// payroll_staff.stripe_onboarding_complete and payroll_pay_runs.stripe_transfer_id
+// (a trigger keeps signed-in users from changing them: see
+// 20261224120000_staff_payout_columns.sql).
+//
+// WHERE THE MONEY COMES FROM: a transfer made here leaves the PLATFORM's Stripe
+// balance, not the building's connected account. A board writes its own staff
+// and pay runs, so the checks above stop one building reaching another's
+// accounts but do not stop a building paying itself out of the platform's
+// money. Until payouts are funded by the building, process_payment stays off:
+// it answers 403 unless STAFF_PAYOUTS_ENABLED is "true" for the project.
 
-import { callerMembership } from "../_shared/supabaseRest.ts";
+import { authUser, callerMembership, cors, jsonResponse, restGetOne, restWrite } from "../_shared/supabaseRest.ts";
 
-const SB_URL = Deno.env.get("SUPABASE_URL") || "";
-const SB_ANON = Deno.env.get("SUPABASE_ANON_KEY") || "";
-const SB_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
 const STRIPE_KEY = Deno.env.get("STRIPE_SECRET_KEY") || "";
 const SITE_URL = Deno.env.get("SITE_URL") || "https://app.getonetwo.com";
+const PAYOUTS_ENABLED = Deno.env.get("STAFF_PAYOUTS_ENABLED") === "true";
 
-const cors = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, baggage, sentry-trace",
-};
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const isUuid = (v: unknown): v is string => typeof v === "string" && UUID.test(v);
+const STRIPE_ACCOUNT = /^acct_[A-Za-z0-9]+$/;
+const RETURN_URL = `${SITE_URL}/association-team?tab=payroll`;
 
-async function sbQuery(method: string, table: string, params?: Record<string, string>, body?: unknown) {
-  const url = new URL(`${SB_URL}/rest/v1/${table}`);
-  if (params) for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
-  const headers: Record<string, string> = {
-    "apikey": SB_SERVICE_KEY,
-    "Authorization": `Bearer ${SB_SERVICE_KEY}`,
-    "Content-Type": "application/json",
-    "Prefer": method === "POST" ? "return=representation" : "return=minimal",
-  };
-  if (method === "GET") headers["Accept"] = "application/vnd.pgrst.object+json";
-  const res = await fetch(url.toString(), { method, headers, body: body ? JSON.stringify(body) : undefined });
-  if (method === "GET" || headers["Prefer"] === "return=representation") {
-    return res.ok ? await res.json() : null;
-  }
-  return res.ok;
+function stripe(path: string, params?: Record<string, string>, idempotencyKey?: string): Promise<Response> {
+  const headers: Record<string, string> = { "Authorization": `Bearer ${STRIPE_KEY}` };
+  if (params) headers["Content-Type"] = "application/x-www-form-urlencoded";
+  if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
+  return fetch(`https://api.stripe.com/v1/${path}`, {
+    method: params ? "POST" : "GET",
+    headers,
+    body: params ? new URLSearchParams(params).toString() : undefined,
+  });
 }
 
-function jsonResponse(data: unknown, status = 200) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: { ...cors, "Content-Type": "application/json" },
+async function onboardingLink(account: string): Promise<string | null> {
+  const res = await stripe("account_links", { account, refresh_url: RETURN_URL, return_url: RETURN_URL, type: "account_onboarding" });
+  if (!res.ok) {
+    console.error("Staff account link creation failed:", await res.text());
+    return null;
+  }
+  return (await res.json()).url || null;
+}
+
+/** A staff record of this building, or null: never another building's. */
+function staffOf(tenantId: string, staffId: string) {
+  return restGetOne("payroll_staff", {
+    "id": `eq.${staffId}`,
+    "tenant_id": `eq.${tenantId}`,
+    "select": "id,name,stripe_account_id,stripe_onboarding_complete",
   });
 }
 
@@ -45,188 +64,161 @@ Deno.serve(async (req) => {
   }
 
   try {
-    // Auth: verify user via Supabase Auth API
-    const auth = req.headers.get("Authorization") || "";
-    const userRes = await fetch(`${SB_URL}/auth/v1/user`, {
-      headers: { "Authorization": auth, "apikey": SB_ANON },
-    });
-    if (!userRes.ok) {
-      return jsonResponse({ error: "Unauthorized" }, 401);
-    }
-    const user = await userRes.json();
+    const user = await authUser(req);
+    if (!user?.id) return jsonResponse({ error: "Unauthorized" }, 401);
 
-    // Authz: confirm caller is a board_member and get tenant_id
     const body = await req.json().catch(() => ({}));
+    const { action } = body;
+
+    // Which building, and may they run its payroll? Board members only, the
+    // same people the payroll tables let write.
     const tu = await callerMembership(user.id, body.tenantId);
     if (tu?.role !== "board_member") {
       return jsonResponse({ error: "Only board members can manage staff payments" }, 403);
     }
-
-    const { action, staffName, returnUrl } = body;
-    const effectiveReturnUrl = returnUrl || `${SITE_URL}/association-team?tab=payroll`;
+    const tenantId = tu.tenant_id;
 
     // ═══ ACTION: create_staff_account ═══
-    // Creates a Stripe Connect Express account for a staff member + generates onboarding link
+    // Creates a Stripe Express account for one of the building's staff, records
+    // it on the staff row, and answers with an onboarding link.
     if (action === "create_staff_account") {
-      const acctParams = new URLSearchParams();
-      acctParams.append("type", "express");
-      if (staffName) {
-        acctParams.append("business_profile[name]", staffName);
+      if (!isUuid(body.staffId)) return jsonResponse({ error: "staffId is required" }, 400);
+      const staff = await staffOf(tenantId, body.staffId);
+      if (!staff) return jsonResponse({ error: "Staff member not found" }, 404);
+
+      let stripeAccountId: string = staff.stripe_account_id || "";
+      if (!stripeAccountId) {
+        const params: Record<string, string> = {
+          "type": "express",
+          "metadata[tenant_id]": tenantId,
+          "metadata[staff_id]": staff.id,
+        };
+        if (staff.name) params["business_profile[name]"] = staff.name;
+        const acctRes = await stripe("accounts", params, `staff-account-${staff.id}`);
+        if (!acctRes.ok) {
+          console.error("Stripe staff account creation failed:", await acctRes.text());
+          return jsonResponse({ error: "Failed to create Stripe account" }, 500);
+        }
+        stripeAccountId = (await acctRes.json()).id;
+        const saved = await restWrite(
+          "PATCH",
+          `payroll_staff?id=eq.${staff.id}&tenant_id=eq.${tenantId}&stripe_account_id=is.null`,
+          { stripe_account_id: stripeAccountId, stripe_onboarding_complete: false, updated_at: new Date().toISOString() },
+        );
+        if (!saved) return jsonResponse({ error: "Failed to record Stripe account" }, 500);
       }
 
-      const acctRes = await fetch("https://api.stripe.com/v1/accounts", {
-        method: "POST",
-        headers: {
-          "Authorization": `Bearer ${STRIPE_KEY}`,
-          "Content-Type": "application/x-www-form-urlencoded",
-        },
-        body: acctParams.toString(),
-      });
-
-      if (!acctRes.ok) {
-        const err = await acctRes.text();
-        console.error("Stripe staff account creation failed:", err);
-        return jsonResponse({ error: "Failed to create Stripe account" }, 500);
-      }
-
-      const account = await acctRes.json();
-      const stripeAccountId = account.id;
-
-      // Create account link for onboarding
-      const linkParams = new URLSearchParams();
-      linkParams.append("account", stripeAccountId);
-      linkParams.append("refresh_url", effectiveReturnUrl);
-      linkParams.append("return_url", effectiveReturnUrl);
-      linkParams.append("type", "account_onboarding");
-
-      const linkRes = await fetch("https://api.stripe.com/v1/account_links", {
-        method: "POST",
-        headers: {
-          "Authorization": `Bearer ${STRIPE_KEY}`,
-          "Content-Type": "application/x-www-form-urlencoded",
-        },
-        body: linkParams.toString(),
-      });
-
-      if (!linkRes.ok) {
-        const err = await linkRes.text();
-        console.error("Staff account link creation failed:", err);
-        return jsonResponse({ error: "Failed to create onboarding link" }, 500);
-      }
-
-      const link = await linkRes.json();
-
-      return jsonResponse({
-        success: true,
-        stripeAccountId,
-        onboardingUrl: link.url,
-      });
+      const onboardingUrl = await onboardingLink(stripeAccountId);
+      if (!onboardingUrl) return jsonResponse({ error: "Failed to create onboarding link" }, 500);
+      return jsonResponse({ success: true, stripeAccountId, onboardingUrl });
     }
 
     // ═══ ACTION: check_staff_status ═══
-    // Checks if a staff member's Stripe Express account is ready for payouts
+    // Asks Stripe whether a staff member's account can receive payouts, and
+    // records the answer. The account is the one on the staff row.
     if (action === "check_staff_status") {
-      const { stripeAccountId } = body;
-      if (!stripeAccountId) {
-        return jsonResponse({ error: "stripeAccountId is required" }, 400);
-      }
+      if (!isUuid(body.staffId)) return jsonResponse({ error: "staffId is required" }, 400);
+      const staff = await staffOf(tenantId, body.staffId);
+      if (!staff) return jsonResponse({ error: "Staff member not found" }, 404);
+      const stripeAccountId: string = staff.stripe_account_id || "";
+      if (!STRIPE_ACCOUNT.test(stripeAccountId)) return jsonResponse({ error: "Staff member has no Stripe account" }, 409);
 
-      const acctRes = await fetch(`https://api.stripe.com/v1/accounts/${stripeAccountId}`, {
-        headers: { "Authorization": `Bearer ${STRIPE_KEY}` },
-      });
-
+      const acctRes = await stripe(`accounts/${stripeAccountId}`);
       if (!acctRes.ok) {
         console.error("Stripe staff account lookup failed for:", stripeAccountId);
         return jsonResponse({ error: "Stripe account not found" }, 404);
       }
-
       const account = await acctRes.json();
-      const payoutsEnabled = account.payouts_enabled || false;
-      const detailsSubmitted = account.details_submitted || false;
+      const payoutsEnabled = !!account.payouts_enabled;
+      const detailsSubmitted = !!account.details_submitted;
       const onboardingComplete = payoutsEnabled && detailsSubmitted;
 
-      // If not complete, generate a new onboarding link
-      let onboardingUrl = null;
-      if (!onboardingComplete) {
-        const linkParams = new URLSearchParams();
-        linkParams.append("account", stripeAccountId);
-        linkParams.append("refresh_url", effectiveReturnUrl);
-        linkParams.append("return_url", effectiveReturnUrl);
-        linkParams.append("type", "account_onboarding");
-
-        const linkRes = await fetch("https://api.stripe.com/v1/account_links", {
-          method: "POST",
-          headers: {
-            "Authorization": `Bearer ${STRIPE_KEY}`,
-            "Content-Type": "application/x-www-form-urlencoded",
-          },
-          body: linkParams.toString(),
-        });
-
-        if (linkRes.ok) {
-          const link = await linkRes.json();
-          onboardingUrl = link.url;
-        }
+      if (onboardingComplete !== !!staff.stripe_onboarding_complete) {
+        await restWrite(
+          "PATCH",
+          `payroll_staff?id=eq.${staff.id}&tenant_id=eq.${tenantId}`,
+          { stripe_onboarding_complete: onboardingComplete, updated_at: new Date().toISOString() },
+        );
       }
 
-      return jsonResponse({
-        success: true,
-        onboardingComplete,
-        payoutsEnabled,
-        detailsSubmitted,
-        onboardingUrl,
-      });
+      const onboardingUrl = onboardingComplete ? null : await onboardingLink(stripeAccountId);
+      return jsonResponse({ success: true, stripeAccountId, onboardingComplete, payoutsEnabled, detailsSubmitted, onboardingUrl });
     }
 
     // ═══ ACTION: process_payment ═══
-    // Creates a Stripe Transfer to a staff member's connected account
+    // Pays one of the building's pay runs: its net pay, to its staff member's
+    // recorded account, once.
     if (action === "process_payment") {
-      const { stripeAccountId, amount, payRunId, periodStart, periodEnd } = body;
-      if (!stripeAccountId || !amount) {
-        return jsonResponse({ error: "stripeAccountId and amount are required" }, 400);
+      if (!PAYOUTS_ENABLED) {
+        return jsonResponse({ error: "Paying staff through Stripe is not available yet. Record the payment as manual.", code: "payouts_disabled" }, 403);
+      }
+      if (!isUuid(body.payRunId)) return jsonResponse({ error: "payRunId is required" }, 400);
+
+      const run = await restGetOne("payroll_pay_runs", {
+        "id": `eq.${body.payRunId}`,
+        "tenant_id": `eq.${tenantId}`,
+        "select": "id,staff_id,net_pay,status,stripe_transfer_id,period_start,period_end",
+      });
+      if (!run) return jsonResponse({ error: "Pay run not found" }, 404);
+      if (run.stripe_transfer_id || run.status === "paid") {
+        return jsonResponse({ error: "This pay run has already been paid", transferId: run.stripe_transfer_id || null }, 409);
       }
 
-      const cents = Math.round(amount * 100);
+      const cents = Math.round(Number(run.net_pay) * 100);
+      if (!Number.isFinite(cents) || cents <= 0) return jsonResponse({ error: "Pay run has nothing to pay" }, 409);
+      // A caller that states an amount must mean the pay run's.
+      if (body.amount !== undefined && body.amount !== null && Math.round(Number(body.amount) * 100) !== cents) {
+        return jsonResponse({ error: "Amount does not match the pay run" }, 409);
+      }
 
-      const params = new URLSearchParams();
-      params.append("destination", stripeAccountId);
-      params.append("amount", String(cents));
-      params.append("currency", "usd");
-      if (payRunId) params.append("metadata[pay_run_id]", payRunId);
-      if (staffName) params.append("metadata[staff_name]", staffName);
-      if (periodStart) params.append("metadata[period_start]", periodStart);
-      if (periodEnd) params.append("metadata[period_end]", periodEnd);
+      const staff = await staffOf(tenantId, run.staff_id);
+      const destination: string = staff?.stripe_account_id || "";
+      if (!staff || !STRIPE_ACCOUNT.test(destination) || !staff.stripe_onboarding_complete) {
+        return jsonResponse({ error: "Staff member has not finished connecting Stripe" }, 409);
+      }
+      // A caller that names an account must mean the staff member's.
+      if (body.stripeAccountId !== undefined && body.stripeAccountId !== null && body.stripeAccountId !== destination) {
+        return jsonResponse({ error: "Account does not match the pay run's staff member" }, 403);
+      }
 
-      const transferRes = await fetch("https://api.stripe.com/v1/transfers", {
-        method: "POST",
-        headers: {
-          "Authorization": `Bearer ${STRIPE_KEY}`,
-          "Content-Type": "application/x-www-form-urlencoded",
-        },
-        body: params.toString(),
-      });
-
+      // Funded from the platform balance: see the note at the top of this file.
+      const transferRes = await stripe("transfers", {
+        "destination": destination,
+        "amount": String(cents),
+        "currency": "usd",
+        "transfer_group": `pay_run_${run.id}`,
+        "metadata[tenant_id]": tenantId,
+        "metadata[pay_run_id]": run.id,
+        "metadata[staff_id]": staff.id,
+        "metadata[staff_name]": String(staff.name || ""),
+        "metadata[period_start]": String(run.period_start || ""),
+        "metadata[period_end]": String(run.period_end || ""),
+      }, `staff-pay-run-${run.id}`);
       if (!transferRes.ok) {
-        const err = await transferRes.text();
-        console.error("Stripe transfer failed:", err);
+        console.error("Stripe transfer failed:", await transferRes.text());
         return jsonResponse({ error: "Failed to process transfer" }, 500);
       }
-
       const transfer = await transferRes.json();
 
-      return jsonResponse({
-        success: true,
-        transferId: transfer.id,
-      });
+      const recorded = await restWrite(
+        "PATCH",
+        `payroll_pay_runs?id=eq.${run.id}&tenant_id=eq.${tenantId}`,
+        {
+          stripe_transfer_id: transfer.id,
+          status: "paid",
+          payment_method: "stripe",
+          paid_date: new Date().toISOString().slice(0, 10),
+          updated_at: new Date().toISOString(),
+        },
+      );
+      if (!recorded) console.error("Transfer made but not recorded:", transfer.id, "pay run", run.id);
+
+      return jsonResponse({ success: true, transferId: transfer.id, amount: cents / 100, recorded });
     }
 
     return jsonResponse({ error: "Invalid action. Use: create_staff_account, check_staff_status, process_payment" }, 400);
-
   } catch (err) {
     console.error("staff-payment error:", err);
-    return new Response(JSON.stringify({ error: String(err) }), {
-      status: 500,
-      headers: { ...cors, "Content-Type": "application/json" },
-    });
+    return jsonResponse({ error: "Something went wrong" }, 500);
   }
 });

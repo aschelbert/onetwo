@@ -58,6 +58,8 @@ export interface ProviderInfo {
   availableFrom?: string;
   /** How that day is named to the board. */
   availableFromLabel?: string;
+  /** Not open to new buildings at all for now; a building already on it keeps it. */
+  closed?: boolean;
 }
 
 export const PROVIDER_INFO: Record<MailProviderId, ProviderInfo> = {
@@ -78,9 +80,9 @@ export const PROVIDER_INFO: Record<MailProviderId, ProviderInfo> = {
     credentials: ["apiId", "apiKey"],
     needsPdfUrl: false,
     hasStatusApi: true,
-    // Midnight US Eastern on Dec 1, 2026. The app's pickers (src/types/mail.ts) open on the same day.
-    availableFrom: "2026-12-01T05:00:00Z",
-    availableFromLabel: "Dec 1, 2026",
+    // Closed to new buildings until LetterStream confirms each building can hold its own
+    // account. The app's pickers (src/types/mail.ts) show it the same way.
+    closed: true,
   },
 };
 
@@ -98,6 +100,7 @@ export function actualDeliveryMethod(provider: MailProviderId, method: DeliveryM
 
 /** Whether a building can newly connect the vendor yet. */
 export function providerIsOpen(provider: MailProviderId, now: Date = new Date()): boolean {
+  if (PROVIDER_INFO[provider].closed) return false;
   const from = PROVIDER_INFO[provider].availableFrom;
   return !from || now.getTime() >= Date.parse(from);
 }

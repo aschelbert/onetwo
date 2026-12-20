@@ -106,8 +106,10 @@ describe('edge functions act on the building the request names', () => {
     { fn: 'send-announcement', body: { title: 'Water off', announcementBody: 'Tuesday 9 to 11', recipients: [{ email: 'owner@example.com', name: 'Owner' }] } },
     { fn: 'send-meeting-notice', body: { title: 'Board meeting', date: '2027-01-12', time: '19:00', recipients: [{ email: 'owner@example.com', name: 'Owner' }] } },
     { fn: 'chargebee-portal', body: { origin: 'https://oak.getonetwo.com' } },
-    { fn: 'staff-payment', body: { action: 'check_staff_status', stripeAccountId: 'acct_1' }, reads: false },
+    // Looks the staff member up in the caller's building; staffPaymentAuth.test.ts covers the rest.
+    { fn: 'staff-payment', body: { action: 'check_staff_status', staffId: '44444444-4444-4444-8444-444444444444' } },
     { fn: 'connect-mail-provider', body: { action: 'disconnect' } },
+    { fn: 'mail-print-pack', body: { action: 'link', recordId: 'mr_abc12345' } },
   ];
 
   for (const { fn, body, reads } of cases) {

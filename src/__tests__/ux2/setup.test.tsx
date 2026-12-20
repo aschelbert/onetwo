@@ -615,7 +615,7 @@ describe('Setup · Get paid online (Stripe)', () => {
   });
 });
 
-describe('Setup · Send letters by mail (DocuPost or LetterStream)', () => {
+describe('Setup · Send letters by mail (print and post, or a mail vendor)', () => {
   /** A building with the essentials in place and Stripe left for later, so letters by mail are the next thing to do. */
   beforeEach(() => {
     localStorage.clear();
@@ -623,9 +623,9 @@ describe('Setup · Send letters by mail (DocuPost or LetterStream)', () => {
     useAuthStore.setState({ currentRole: 'BOARD_MEMBER' });
     useFinancialStore.setState({ units: [unit('1A', 400), unit('1B', 400)], budgetCategories: [], stripeConnectId: null, stripeOnboardingComplete: false });
     useBuildingStore.setState({ board: [{ id: 'b1', name: 'Ana Rivera', role: 'President', email: 'ana@example.com', phone: '', term: '' }], name: 'Maple Court', address: { street: '12 Maple Ct', city: 'Washington', state: 'DC', zip: '20001' } });
-    useMailStore.getState().updateMailingSettings({ mailConnected: false, mailProvider: '', mailCredentialMasked: '', mailStatus: '', mailConnectedAt: '', letterstreamPartnerUrl: '' });
+    useMailStore.getState().updateMailingSettings({ mailConnected: false, mailProvider: '', mailCredentialMasked: '', mailStatus: '', mailConnectedAt: '', letterstreamPartnerUrl: '', mailPosterName: '', mailPosterEmail: '' });
     useSetupStore.getState().setLater('payments', true);
-    // LetterStream opens to buildings on Dec 1, 2026; pin the day so these don't flip with the calendar.
+    // Pin the day so nothing here flips with the calendar.
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date(2026, 10, 19));
   });
@@ -636,22 +636,55 @@ describe('Setup · Send letters by mail (DocuPost or LetterStream)', () => {
     renderSetup('/home');
     const card = document.querySelector('[data-widget="setup-card"]') as HTMLElement;
     expect(within(card).getByRole('button', { name: 'Set up letters by mail' })).toBeTruthy();
-    expect(within(card).getByText(/open the building's mail account/)).toBeTruthy();
+    expect(within(card).getByText(/choose how letters go out by mail/)).toBeTruthy();
     act(() => useSetupStore.getState().setLater('mail', true));
     expect(within(card).getByRole('button', { name: 'Go live' })).toBeTruthy();
   });
 
-  it('step 5 before connecting: DocuPost by default with its sign-up link and costs; LetterStream needs the partner link; Later moves on', () => {
+  it('step 5 before choosing: print and post is picked first, free and with nothing to paste; one click turns it on', async () => {
     renderSetup('/setup?step=mail');
     const nav = screen.getByRole('navigation', { name: 'Setup steps' });
     expect(within(nav).getByRole('button', { name: /Send letters by mail/ }).getAttribute('aria-current')).toBe('step');
     const step = document.querySelector('[data-step="mail"]') as HTMLElement;
     expect(step.getAttribute('data-mail-status')).toBe('off');
-    expect(within(step).getByRole('heading', { level: 3 }).textContent).toBe("Open the building's mail account");
-    // DocuPost is picked by default: a sign-up link, a single token field, and its own estimates.
-    const vendors = within(step).getByRole('radiogroup', { name: 'Mail vendor' });
-    expect(within(vendors).getByRole('radio', { name: /DocuPost/ }).getAttribute('aria-checked')).toBe('true');
+    expect(within(step).getByRole('heading', { level: 3 }).textContent).toBe("How the building's letters go out");
+    const options = within(step).getByRole('radiogroup', { name: 'How letters go out' });
+    expect(within(options).getAllByRole('radio').map(r => r.textContent?.match(/^(Print and post them ourselves|DocuPost|LetterStream)/)?.[0])).toEqual(['Print and post them ourselves', 'DocuPost', 'LetterStream']);
+    const self = within(options).getByRole('radio', { name: /Print and post them ourselves/ });
+    expect(self.getAttribute('aria-checked')).toBe('true');
+    expect(self.textContent).toContain('Free · no account');
+    expect(step.getAttribute('data-mail-provider')).toBe('self');
+    // No account to open and no credentials to paste; the costs are the Post Office's.
+    expect(within(step).queryByLabelText('API token')).toBeNull();
+    expect(within(step).queryByLabelText('Mail account credentials')).toBeNull();
+    expect(within(step).getByLabelText('What happens').textContent).toMatch(/PS Form 3800.*PS Form 3811/);
+    expect(within(step).getByLabelText('What it costs').textContent).toMatch(/paid by the building at the Post Office.*ONE two fee.*None/);
+    await act(async () => { fireEvent.click(within(step).getByRole('button', { name: 'Use print and post' })); });
+    expect(useMailStore.getState().mailingSettings).toMatchObject({ mailConnected: true, mailProvider: 'self' });
+    expect(step.getAttribute('data-mail-status')).toBe('on');
+    expect(within(step).getByRole('status').textContent).toMatch(/Print and post is on/);
+    // Chosen: who posts the letters can be named, and it can be stopped.
+    const poster = within(step).getByLabelText('Who posts the letters');
+    fireEvent.click(within(poster).getByRole('button', { name: 'Name someone' }));
+    fireEvent.change(within(poster).getByLabelText('Name'), { target: { value: 'Sam Porter' } });
+    fireEvent.change(within(poster).getByLabelText('Email'), { target: { value: 'not-an-email' } });
+    await act(async () => { fireEvent.click(within(poster).getByRole('button', { name: 'Save' })); });
+    expect(within(poster).getByRole('status').textContent).toMatch(/doesn't look right/);
+    fireEvent.change(within(poster).getByLabelText('Email'), { target: { value: 'sam@example.com' } });
+    await act(async () => { fireEvent.click(within(poster).getByRole('button', { name: 'Save' })); });
+    expect(useMailStore.getState().mailingSettings).toMatchObject({ mailPosterName: 'Sam Porter', mailPosterEmail: 'sam@example.com' });
+    expect(poster.getAttribute('data-mail-poster')).toBe('named');
+    expect(within(step).getByRole('button', { name: 'Stop using print and post' })).toBeTruthy();
+    expect(within(step).getByRole('button', { name: 'Continue to Invite people' })).toBeTruthy();
+  });
+
+  it('step 5 with DocuPost picked: its sign-up link, token field and costs; LetterStream is not open yet; Later moves on', () => {
+    renderSetup('/setup?step=mail');
+    const step = document.querySelector('[data-step="mail"]') as HTMLElement;
+    const options = within(step).getByRole('radiogroup', { name: 'How letters go out' });
+    fireEvent.click(within(options).getByRole('radio', { name: /DocuPost/ }));
     expect(step.getAttribute('data-mail-provider')).toBe('docupost');
+    expect(within(options).getByRole('radio', { name: /DocuPost/ }).textContent).toContain('Mails it for you');
     expect(within(step).getByRole('button', { name: /Create the account at DocuPost/ })).toBeTruthy();
     expect(within(step).getByLabelText('API token')).toBeTruthy();
     expect(within(step).queryByLabelText('API ID')).toBeNull();
@@ -660,33 +693,22 @@ describe('Setup · Send letters by mail (DocuPost or LetterStream)', () => {
     // An empty token is refused before anything is sent.
     fireEvent.click(within(step).getByRole('button', { name: 'Connect DocuPost' }));
     expect(within(step).getByRole('status').textContent).toMatch(/Paste the API token/);
-    // LetterStream can't be picked before Dec 1, 2026: it is labelled, disabled, and a click changes nothing.
-    const ls = within(vendors).getByRole('radio', { name: /LetterStream/ }) as HTMLButtonElement;
-    expect(ls.textContent).toContain('Coming Dec 1, 2026');
-    expect(ls.disabled).toBe(true);
-    fireEvent.click(ls);
-    expect(step.getAttribute('data-mail-provider')).toBe('docupost');
-    expect(within(step).queryByLabelText('API ID')).toBeNull();
+    // LetterStream can't be picked: it is labelled, disabled, and a click changes nothing, whatever the day.
+    for (const day of [new Date(2026, 10, 19), new Date(2026, 11, 20)]) {
+      vi.setSystemTime(day);
+      const ls = within(options).getByRole('radio', { name: /LetterStream/ }) as HTMLButtonElement;
+      expect(ls.textContent).toContain('Not open yet');
+      expect(ls.disabled).toBe(true);
+      fireEvent.click(ls);
+      expect(step.getAttribute('data-mail-provider')).toBe('docupost');
+      expect(within(step).queryByLabelText('API ID')).toBeNull();
+    }
     fireEvent.click(within(step).getByRole('button', { name: 'Later' }));
     expect(useSetupStore.getState().later).toContain('mail');
     expect(screen.getByRole('heading', { name: /6 · Invite people/ })).toBeTruthy();
   });
 
-  it('from Dec 1, 2026 LetterStream can be picked: two fields, its own estimates, and the partner link', () => {
-    vi.setSystemTime(new Date(2026, 11, 1));
-    renderSetup('/setup?step=mail');
-    const step = document.querySelector('[data-step="mail"]') as HTMLElement;
-    const ls = within(step).getByRole('radio', { name: /LetterStream/ }) as HTMLButtonElement;
-    expect(ls.disabled).toBe(false);
-    expect(ls.textContent).not.toContain('Coming');
-    fireEvent.click(ls);
-    expect(step.getAttribute('data-mail-provider')).toBe('letterstream');
-    expect(within(step).getByLabelText('API ID')).toBeTruthy();
-    expect(within(step).getByText(/Partner link not configured yet/)).toBeTruthy();
-    expect(document.querySelector('[data-mail-estimate]')?.textContent).toMatch(/Certified mail.*about \$8\.34/);
-  });
-
-  it('a building already on LetterStream keeps its account before Dec 1', () => {
+  it('a building already on LetterStream keeps its account while it is closed to new ones', () => {
     useMailStore.getState().updateMailingSettings({ mailConnected: true, mailProvider: 'letterstream', mailCredentialMasked: '••••9876', mailStatus: 'verified', mailConnectedAt: '2026-11-10T00:00:00Z' });
     renderSetup('/setup?step=mail');
     const step = document.querySelector('[data-step="mail"]') as HTMLElement;
