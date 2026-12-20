@@ -53,3 +53,89 @@ verify_jwt = false
 # API Callback Settings page (LETTERSTREAM_CALLBACK_KEY), not a Supabase JWT.
 [functions.letterstream-callback]
 verify_jwt = false
+
+# Every function is listed, because the deploy workflow reads this file and a
+# function with no entry is deployed with JWT verification ON. The values below
+# are what production had on 2026-12-20; CI fails if a function has no entry.
+
+# The gateway checks the caller's sign-in before these run.
+[functions.send-mail]
+verify_jwt = true
+
+[functions.check-mail-status]
+verify_jwt = true
+
+[functions.connect-mail-provider]
+verify_jwt = true
+
+[functions.email-suppression]
+verify_jwt = true
+
+[functions.chargebee-trial-settings]
+verify_jwt = true
+
+# The gateway lets these through without a sign-in. Each is either reached by
+# someone signed out (a calendar app, the reset-password page, a scheduler) or
+# checks the caller itself.
+[functions.calendar-feed]
+verify_jwt = false
+
+[functions.chargebee-checkout]
+verify_jwt = false
+
+[functions.chargebee-portal]
+verify_jwt = false
+
+[functions.connect-letterstream]
+verify_jwt = false
+
+[functions.connect-stripe-account]
+verify_jwt = false
+
+[functions.generate-notice-pdf]
+verify_jwt = false
+
+[functions.load-sample-building]
+verify_jwt = false
+
+[functions.manage-subscription]
+verify_jwt = false
+
+[functions.notify-signup]
+verify_jwt = false
+
+[functions.provision-tenant]
+verify_jwt = false
+
+[functions.refund-unit-payment]
+verify_jwt = false
+
+[functions.reset-password]
+verify_jwt = false
+
+[functions.send-announcement]
+verify_jwt = false
+
+[functions.send-invite]
+verify_jwt = false
+
+[functions.send-meeting-notice]
+verify_jwt = false
+
+[functions.send-status-update]
+verify_jwt = false
+
+[functions.send-unit-invoice]
+verify_jwt = false
+
+[functions.staff-payment]
+verify_jwt = false
+
+[functions.stripe-account-status]
+verify_jwt = false
+
+[functions.trial-reminder]
+verify_jwt = false
+
+[functions.verify-address]
+verify_jwt = false

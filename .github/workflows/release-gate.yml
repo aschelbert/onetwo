@@ -70,15 +70,33 @@ jobs:
         with:
           node-version: 22
 
-      - name: The production database is ready for this code
+      # The push to main applies migrations and deploys functions to staging.
+      # That can still be running when the release is opened, so allow it time.
+      - name: Staging has every migration and edge function
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          PROJECT: ${{ vars.SUPABASE_STAGING_REF || 'eoruhcvukthgmjljmrfz' }}
+        run: |
+          for attempt in $(seq 1 12); do
+            if node scripts/ci/supabase-sync.mjs check --project "$PROJECT" --label staging > /tmp/staging.txt 2>&1; then
+              cat /tmp/staging.txt
+              exit 0
+            fi
+            echo "Staging is not ready yet (attempt $attempt)"
+            sleep 20
+          done
+          cat /tmp/staging.txt
+          echo "::error::Staging is missing something this release contains, so it was never tested there. Check the Deploy Supabase run for main."
+          exit 1
+
+      - name: What merging will do to the production Supabase project
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
         run: >
-          node scripts/ci/check-supabase.mjs
+          node scripts/ci/supabase-sync.mjs plan
           --project "${{ vars.SUPABASE_PRODUCTION_REF || 'eaalfhrrytnmtzqjruxg' }}"
           --label production
           --base origin/production
-          --strict
 
       - name: What this release ships
         run: |
