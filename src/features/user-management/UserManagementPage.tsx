@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useFinancialStore } from '@/store/useFinancialStore';
 import { useTenantContext } from '@/components/TenantProvider';
-import { supabase, isBackendEnabled } from '@/lib/supabase';
+import { supabase, isBackendEnabled, getActiveTenantId } from '@/lib/supabase';
 import { getInitials } from '@/lib/formatters';
 import Modal from '@/components/ui/Modal';
 
@@ -124,7 +124,7 @@ export default function UserManagementPage({ embedded }: { embedded?: boolean } 
             'Authorization': `Bearer ${session.access_token}`,
             'apikey': import.meta.env.VITE_SUPABASE_ANON_KEY,
           },
-          body: JSON.stringify({
+          body: JSON.stringify({ tenantId: getActiveTenantId(),
             email: inviteForm.email,
             role: inviteForm.role,
             unit: inviteForm.unit || null,
@@ -191,7 +191,7 @@ export default function UserManagementPage({ embedded }: { embedded?: boolean } 
             'Authorization': `Bearer ${session.access_token}`,
             'apikey': import.meta.env.VITE_SUPABASE_ANON_KEY,
           },
-          body: JSON.stringify({
+          body: JSON.stringify({ tenantId: getActiveTenantId(),
             invitees,
             senderName: currentUser.name,
           }),
@@ -247,7 +247,7 @@ export default function UserManagementPage({ embedded }: { embedded?: boolean } 
             'Authorization': `Bearer ${session.access_token}`,
             'apikey': import.meta.env.VITE_SUPABASE_ANON_KEY,
           },
-          body: JSON.stringify({
+          body: JSON.stringify({ tenantId: getActiveTenantId(),
             email: inv.email,
             role: inv.role,
             unit: inv.unit || null,

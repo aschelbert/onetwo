@@ -9,7 +9,7 @@
  */
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { supabase } from '@/lib/supabase';
+import { supabase, getActiveTenantId } from '@/lib/supabase';
 import { fmt, cn } from '@/lib/formatters';
 import { useBuildingStore } from '@/store/useBuildingStore';
 import { useFinancialStore } from '@/store/useFinancialStore';
@@ -52,7 +52,7 @@ async function sendInvites(invitees: { email: string; role: string; unit?: strin
   const res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/send-invite`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}`, apikey: import.meta.env.VITE_SUPABASE_ANON_KEY },
-    body: JSON.stringify({ invitees, senderName }),
+    body: JSON.stringify({ tenantId: getActiveTenantId(), invitees, senderName }),
   });
   const data = await res.json();
   if (data.error) throw new Error(data.error);

@@ -9,7 +9,7 @@ import { PRINT_PACKS } from "../_shared/letterStorage.ts";
 import { canManageMail, getMailRecord, saveMailRecord, validRecordId } from "../_shared/mailRecords.ts";
 import { APP_LINK_SECONDS, emailPrintPack, isSelfPosted } from "../_shared/printPack.ts";
 import { signLetterUrl } from "../_shared/letterStorage.ts";
-import { authUser, cors, jsonResponse, membership, restGetOne } from "../_shared/supabaseRest.ts";
+import { authUser, cors, jsonResponse, callerMembership, restGetOne } from "../_shared/supabaseRest.ts";
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
@@ -17,12 +17,12 @@ Deno.serve(async (req) => {
   try {
     const user = await authUser(req);
     if (!user) return jsonResponse({ error: "Unauthorized" }, 401);
-    const tu = await membership(user.id);
+    const body = await req.json().catch(() => ({}));
+    const tu = await callerMembership(user.id, body.tenantId);
     if (!tu?.tenant_id) return jsonResponse({ error: "You are not a member of a building" }, 403);
     if (!canManageMail(tu)) return jsonResponse({ error: "Only the board and the property manager can open the building's letters" }, 403);
     const tenantId = tu.tenant_id;
 
-    const body = await req.json().catch(() => ({}));
     const record = validRecordId(body.recordId) ? await getMailRecord(tenantId, body.recordId) : null;
     if (!record) return jsonResponse({ error: "That letter is not on the building's record" }, 404);
     const path = typeof record.printPackPath === "string" ? record.printPackPath : "";

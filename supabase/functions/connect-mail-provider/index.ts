@@ -13,7 +13,7 @@
 
 import { PROVIDER_INFO, PROVIDERS, isProvider, maskCredential, providerIsOpen, verifyCredentials, type MailProviderId } from "../_shared/mailProvider.ts";
 import { SELF, SELF_LABEL, isSelfPosted } from "../_shared/printPack.ts";
-import { authUser, cors, jsonResponse, membership, restGetOne, restWrite } from "../_shared/supabaseRest.ts";
+import { authUser, cors, jsonResponse, callerMembership, restGetOne, restWrite } from "../_shared/supabaseRest.ts";
 
 type Row = { provider: MailProviderId | "self"; poster_name: string | null; poster_email: string | null; api_id: string | null; api_key: string; status: string; connected_at: string; last_verified_at: string | null; last_error: string | null; funds_low_at: string | null; balance_cents: number | null; balance_recorded_at: string | null };
 
@@ -53,11 +53,11 @@ Deno.serve(async (req) => {
     const user = await authUser(req);
     if (!user) return jsonResponse({ error: "Unauthorized" }, 401);
 
-    const tu = await membership(user.id);
+    const body = await req.json().catch(() => ({}));
+    const tu = await callerMembership(user.id, body.tenantId);
     if (!tu?.tenant_id) return jsonResponse({ error: "You are not a member of a building" }, 403);
     const tenantId = tu.tenant_id;
 
-    const body = await req.json().catch(() => ({}));
     const action = body.action || "status";
     if (action !== "status" && tu.role !== "board_member") {
       return jsonResponse({ error: "Only board members can manage the building's mail account" }, 403);

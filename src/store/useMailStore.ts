@@ -196,7 +196,7 @@ export const useMailStore = create<MailState>()(persist((set, get) => ({
 
   loadMailingSettings: async () => {
     if (!supabase) return;
-    const { data, error } = await supabase.functions.invoke('connect-mail-provider', { body: { action: 'status' } });
+    const { data, error } = await supabase.functions.invoke('connect-mail-provider', { body: { tenantId: getActiveTenantId(), action: 'status' } });
     // Fail closed: a connection this browser remembers from another building, or from
     // before an outage, must not show as live until the server confirms it.
     if (error || !data || data.error) { set(s => ({ mailingSettings: { ...s.mailingSettings, ...NO_MAIL_CONNECTION } })); return; }
@@ -210,7 +210,7 @@ export const useMailStore = create<MailState>()(persist((set, get) => ({
       set(s => ({ mailingSettings: { ...s.mailingSettings, mailConnected: true, mailProvider: provider, mailCredentialMasked: mask(shown), mailConnectedAt: new Date().toISOString(), mailStatus: 'unverified', mailFundsLowAt: '' } }));
       return { note: `Demo mode: saved locally, not verified with ${MAIL_PROVIDERS[provider].label}.` };
     }
-    const { data, error } = await supabase.functions.invoke('connect-mail-provider', { body: { action: 'connect', provider, apiId: creds.apiId, apiKey: creds.apiKey } });
+    const { data, error } = await supabase.functions.invoke('connect-mail-provider', { body: { tenantId: getActiveTenantId(), action: 'connect', provider, apiId: creds.apiId, apiKey: creds.apiKey } });
     if (error || !data || data.error) throw new Error(data?.error || error?.message || `Could not connect ${MAIL_PROVIDERS[provider].label}`);
     set(s => ({ mailingSettings: { ...s.mailingSettings, ...fromStatus(data as MailProviderStatus) } }));
     return { note: (data as MailProviderStatus).note || undefined };
@@ -218,7 +218,7 @@ export const useMailStore = create<MailState>()(persist((set, get) => ({
 
   disconnectMailProvider: async () => {
     if (supabase) {
-      const { data, error } = await supabase.functions.invoke('connect-mail-provider', { body: { action: 'disconnect' } });
+      const { data, error } = await supabase.functions.invoke('connect-mail-provider', { body: { tenantId: getActiveTenantId(), action: 'disconnect' } });
       if (error || !data || data.error) throw new Error(data?.error || error?.message || 'Could not disconnect the mail account');
     }
     set(s => ({ mailingSettings: { ...s.mailingSettings, ...NO_MAIL_CONNECTION } }));
@@ -229,7 +229,7 @@ export const useMailStore = create<MailState>()(persist((set, get) => ({
       set(s => ({ mailingSettings: { ...s.mailingSettings, ...NO_MAIL_CONNECTION, mailConnected: true, mailProvider: 'self', mailConnectedAt: new Date().toISOString(), mailStatus: 'verified' } }));
       return;
     }
-    const { data, error } = await supabase.functions.invoke('connect-mail-provider', { body: { action: 'connect', provider: 'self' } });
+    const { data, error } = await supabase.functions.invoke('connect-mail-provider', { body: { tenantId: getActiveTenantId(), action: 'connect', provider: 'self' } });
     if (error || !data || data.error) throw new Error(data?.error || error?.message || 'Could not save the choice to print and post');
     set(s => ({ mailingSettings: { ...s.mailingSettings, ...fromStatus(data as MailProviderStatus) } }));
   },
@@ -239,7 +239,7 @@ export const useMailStore = create<MailState>()(persist((set, get) => ({
       set(s => ({ mailingSettings: { ...s.mailingSettings, mailPosterName: name.trim(), mailPosterEmail: email.trim() } }));
       return;
     }
-    const { data, error } = await supabase.functions.invoke('connect-mail-provider', { body: { action: 'set-poster', name, email } });
+    const { data, error } = await supabase.functions.invoke('connect-mail-provider', { body: { tenantId: getActiveTenantId(), action: 'set-poster', name, email } });
     let failure = data?.error ? data : null;
     if (error && !failure) { try { failure = await (error as { context?: Response }).context?.json?.(); } catch { /* no body to read */ } }
     if (error || failure) throw new Error(failure?.error || error?.message || 'Could not save who posts the letters');
@@ -248,7 +248,7 @@ export const useMailStore = create<MailState>()(persist((set, get) => ({
 
   printPackUrl: async (id) => {
     if (!supabase) return null;
-    const { data, error } = await supabase.functions.invoke('mail-print-pack', { body: { action: 'link', recordId: id } });
+    const { data, error } = await supabase.functions.invoke('mail-print-pack', { body: { tenantId: getActiveTenantId(), action: 'link', recordId: id } });
     let failure = data?.error ? data : null;
     if (error && !failure) { try { failure = await (error as { context?: Response }).context?.json?.(); } catch { /* no body to read */ } }
     if (error || failure || !data?.url) throw new Error(failure?.error || error?.message || 'The letter could not be opened');
@@ -262,7 +262,7 @@ export const useMailStore = create<MailState>()(persist((set, get) => ({
       set(s => ({ mailRecords: s.mailRecords.map(r => r.id === id ? { ...r, printPackEmailedTo: who } : r) }));
       return `${who} (demo, nothing was sent)`;
     }
-    const { data, error } = await supabase.functions.invoke('mail-print-pack', { body: { action: 'email', recordId: id, email: to?.email, name: to?.name } });
+    const { data, error } = await supabase.functions.invoke('mail-print-pack', { body: { tenantId: getActiveTenantId(), action: 'email', recordId: id, email: to?.email, name: to?.name } });
     let failure = data?.error ? data : null;
     if (error && !failure) { try { failure = await (error as { context?: Response }).context?.json?.(); } catch { /* no body to read */ } }
     if (error || failure) throw new Error(failure?.error || error?.message || 'The email could not be sent');
@@ -367,7 +367,7 @@ export const useMailStore = create<MailState>()(persist((set, get) => ({
     const vendor = rec.mailProvider ? MAIL_PROVIDERS[rec.mailProvider] : null;
     if (!vendor?.hasStatusApi) return { note: `${vendor?.label ?? 'The vendor'} has no status API. Record the USPS tracking number from the letter's page there.` };
     if (!supabase) return { note: 'Demo mode: nothing was sent, so there is nothing to track.' };
-    const { data, error } = await supabase.functions.invoke('check-mail-status', { body: { recordId: id } });
+    const { data, error } = await supabase.functions.invoke('check-mail-status', { body: { tenantId: getActiveTenantId(), recordId: id } });
     if (error || !data || data.error) throw new Error(data?.error || error?.message || `${vendor.label} did not answer`);
     if (data.record) set(s => ({ mailRecords: withRecord(s.mailRecords, data.record as MailRecord) }));
     return { note: data.message || undefined };
@@ -378,7 +378,7 @@ export const useMailStore = create<MailState>()(persist((set, get) => ({
       set(s => ({ mailingSettings: { ...s.mailingSettings, mailBalanceCents: cents, mailBalanceRecordedAt: cents == null ? '' : new Date().toISOString(), ...(cents ? { mailFundsLowAt: '' } : {}) } }));
       return;
     }
-    const { data, error } = await supabase.functions.invoke('connect-mail-provider', { body: { action: 'set-balance', balanceCents: cents } });
+    const { data, error } = await supabase.functions.invoke('connect-mail-provider', { body: { tenantId: getActiveTenantId(), action: 'set-balance', balanceCents: cents } });
     if (error || !data || data.error) throw new Error(data?.error || error?.message || 'Could not save the balance');
     set(s => ({ mailingSettings: { ...s.mailingSettings, ...fromStatus(data as MailProviderStatus) } }));
   },
@@ -447,7 +447,7 @@ export const useMailStore = create<MailState>()(persist((set, get) => ({
     if (supabase) {
       // The server renders the PDF and pushes it into the building's vendor account.
       const { data, error } = await supabase.functions.invoke('send-mail', {
-        body: {
+        body: { tenantId: getActiveTenantId(),
           recipientName: recipient.name,
           recipientAddress: recipient.address,
           senderName: sender.name,

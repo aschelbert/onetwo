@@ -13,7 +13,7 @@ import { useFinancialStore } from '@/store/useFinancialStore';
 import { useMailStore } from '@/store/useMailStore';
 import { isSelfPosted, mailProviderLabel } from '@/types/mail';
 import { useTenantContext } from '@/components/TenantProvider';
-import { supabase, isBackendEnabled } from '@/lib/supabase';
+import { supabase, isBackendEnabled, getActiveTenantId } from '@/lib/supabase';
 import { ADDONS, TIERS, getAddOnPrice, getTierById, type BillingInterval, type SubscriptionTier } from '@/lib/tiers';
 import { fmt } from '@/lib/formatters';
 import { Button, Card, Cell, Chip, Field, INPUT, Inner, KV, PillTabs, SectionLabel, Table, Td, Th, Tile, TileRow, Why } from '../../components';
@@ -67,7 +67,7 @@ function useSubscription(today: string) {
       const res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/manage-subscription`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}`, apikey: import.meta.env.VITE_SUPABASE_ANON_KEY },
-        body: JSON.stringify({ action, ...extra }),
+        body: JSON.stringify({ tenantId: getActiveTenantId(), action, ...extra }),
       });
       const data = await res.json();
       if (!res.ok || data.error) throw new Error(data.error || 'Request failed');
@@ -85,7 +85,7 @@ function useSubscription(today: string) {
       const res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/chargebee-portal`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}`, apikey: import.meta.env.VITE_SUPABASE_ANON_KEY },
-        body: JSON.stringify({ origin: window.location.origin }),
+        body: JSON.stringify({ tenantId: getActiveTenantId(), origin: window.location.origin }),
       });
       const data = await res.json();
       if (!res.ok || data.error) throw new Error(data.error || 'Failed to open billing portal');

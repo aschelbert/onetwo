@@ -1,11 +1,23 @@
 // supabase/functions/calendar-feed/index.ts
 // GET endpoint that returns an ICS calendar feed for a tenant + role.
-// Authenticated via HMAC-signed token: base64url(tenantId:role:timestamp:hmac)
+// Authenticated via HMAC-signed token: base64url(tenantId:role:hmac)
 // The HMAC is SHA-256 of "tenantId:role" using CALENDAR_FEED_SECRET.
+//
+// The feed reads with the service role, so the token is the only thing between
+// a caller and a building's calendar. With no CALENDAR_FEED_SECRET (or one too
+// short to be a real secret) the feed is off: there is no built-in fallback,
+// because a secret that ships in the source lets anyone sign a token for any
+// building.
 
 const SB_URL = Deno.env.get("SUPABASE_URL") || "";
 const SB_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
-const FEED_SECRET = Deno.env.get("CALENDAR_FEED_SECRET") || "default-dev-secret";
+const FEED_SECRET = Deno.env.get("CALENDAR_FEED_SECRET") || "";
+const MIN_SECRET_LENGTH = 32;
+const feedConfigured = FEED_SECRET.length >= MIN_SECRET_LENGTH;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// "all", or a role name as compliance items and filings spell it.
+const ROLE = /^[A-Za-z][A-Za-z _-]{0,39}$/;
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -31,6 +43,14 @@ async function hmacSign(data: string, secret: string): Promise<string> {
     .replace(/=+$/, "");
 }
 
+/** Compare without stopping at the first difference, so timing says nothing about the signature. */
+function sameString(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
 async function verifyToken(
   token: string
 ): Promise<{ tenantId: string; role: string } | null> {
@@ -39,14 +59,15 @@ async function verifyToken(
     const padded = token.replace(/-/g, "+").replace(/_/g, "/");
     const decoded = atob(padded);
     const parts = decoded.split(":");
-    if (parts.length < 3) return null;
+    if (parts.length !== 3) return null;
 
-    const tenantId = parts[0];
-    const role = parts[1];
-    const providedHmac = parts.slice(2).join(":");
+    const [tenantId, role, providedHmac] = parts;
+    // Both go into a service-role query, so they must be exactly a building id
+    // and a role name before anything else is considered.
+    if (!UUID.test(tenantId) || !ROLE.test(role)) return null;
 
     const expectedHmac = await hmacSign(`${tenantId}:${role}`, FEED_SECRET);
-    if (providedHmac !== expectedHmac) return null;
+    if (!sameString(providedHmac, expectedHmac)) return null;
 
     return { tenantId, role };
   } catch {
@@ -120,6 +141,11 @@ Deno.serve(async (req: Request) => {
 
   if (req.method !== "GET") {
     return new Response("Method not allowed", { status: 405, headers: cors });
+  }
+
+  if (!feedConfigured) {
+    console.error("calendar-feed is off: CALENDAR_FEED_SECRET is missing or shorter than 32 characters");
+    return new Response("Calendar feeds are not available", { status: 503, headers: cors });
   }
 
   // Extract token from query string
@@ -232,7 +258,7 @@ Deno.serve(async (req: Request) => {
       ...cors,
       "Content-Type": "text/calendar; charset=utf-8",
       "Content-Disposition": 'attachment; filename="governance.ics"',
-      "Cache-Control": "public, max-age=3600",
+      "Cache-Control": "private, max-age=3600",
     },
   });
 });

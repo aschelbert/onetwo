@@ -11,7 +11,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useFinancialStore } from '@/store/useFinancialStore';
 import { useTenantContext } from '@/components/TenantProvider';
-import { supabase, isBackendEnabled } from '@/lib/supabase';
+import { supabase, isBackendEnabled, getActiveTenantId } from '@/lib/supabase';
 import { getInitials } from '@/lib/formatters';
 import { buildingEmailOff, memberEmailOffLabel, restoreMemberEmail, type MemberEmailOff } from '@/lib/emailStatus';
 import type { Role } from '@/types/auth';
@@ -90,7 +90,7 @@ function usePeople(viewerName: string, viewerEmail: string) {
     const res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/send-invite`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}`, apikey: import.meta.env.VITE_SUPABASE_ANON_KEY },
-      body: JSON.stringify({ ...body, senderName: viewerName }),
+      body: JSON.stringify({ tenantId: getActiveTenantId(), ...body, senderName: viewerName }),
     });
     const data = await res.json();
     if (data.error) throw new Error(data.error);

@@ -120,7 +120,7 @@ export default function PayrollTab() {
     setStripeLoading(s.id);
     try {
       const { data, error } = await supabase.functions.invoke('staff-payment', {
-        body: { action: 'create_staff_account', staffName: s.name },
+        body: { tenantId: getActiveTenantId(), action: 'create_staff_account', staffName: s.name },
       });
       if (error || !data?.stripeAccountId) {
         alert('Failed to create Stripe account');
@@ -140,7 +140,7 @@ export default function PayrollTab() {
     setStripeLoading(s.id);
     try {
       const { data, error } = await supabase.functions.invoke('staff-payment', {
-        body: { action: 'check_staff_status', stripeAccountId: s.stripeAccountId },
+        body: { tenantId: getActiveTenantId(), action: 'check_staff_status', stripeAccountId: s.stripeAccountId },
       });
       if (error) {
         alert('Failed to check status');
