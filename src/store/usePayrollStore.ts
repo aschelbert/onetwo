@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { useFinancialStore } from './useFinancialStore';
-import { supabase, isBackendEnabled, getActiveTenantId } from '@/lib/supabase';
+import { isBackendEnabled, getActiveTenantId } from '@/lib/supabase';
 import * as payrollSvc from '@/lib/services/payroll';
 import { generateLocalId } from '@/lib/generateId';
 import { WAGE_YEARS, wageRecordLocked, weeks } from '@/lib/retention';
@@ -112,7 +112,6 @@ interface PayrollState {
   // Staff CRUD
   addStaff: (s: Omit<StaffMember, 'id'>, tenantId?: string) => void;
   updateStaff: (id: string, u: Partial<StaffMember>) => void;
-  updateStaffStripe: (staffId: string, stripeAccountId: string, onboardingComplete: boolean) => void;
 
   // Time entries
   addTimeEntry: (e: Omit<TimeEntry, 'id'>, tenantId?: string) => void;
@@ -122,7 +121,8 @@ interface PayrollState {
 
   // Pay runs
   createPayRun: (staffId: string, periodStart: string, periodEnd: string, tenantId?: string) => PayRun;
-  processPayRun: (id: string, paymentMethod: 'stripe' | 'manual') => Promise<void>;
+  /** Records a pay run as paid outside the system and posts it to the ledger. No money is sent. */
+  processPayRun: (id: string) => Promise<void>;
 
   // 1099s
   generate1099: (staffId: string, year: number, tenantId?: string) => void;
@@ -171,15 +171,6 @@ export const usePayrollStore = create<PayrollState>()(persist((set, get) => ({
   updateStaff: (id, u) => {
     set(st => ({ staff: st.staff.map(s => s.id === id ? { ...s, ...u } : s) }));
     if (isBackendEnabled) payrollSvc.updateStaff(id, u);
-  },
-
-  updateStaffStripe: (staffId, stripeAccountId, onboardingComplete) => {
-    set(st => ({
-      staff: st.staff.map(s =>
-        s.id === staffId ? { ...s, stripeAccountId, stripeOnboardingComplete: onboardingComplete } : s
-      ),
-    }));
-    if (isBackendEnabled) payrollSvc.updateStaff(staffId, { stripeAccountId, stripeOnboardingComplete: onboardingComplete });
   },
 
   /* ── Time entries ──────────────────── */
@@ -271,7 +262,8 @@ export const usePayrollStore = create<PayrollState>()(persist((set, get) => ({
     return pr;
   },
 
-  processPayRun: async (id, paymentMethod) => {
+  processPayRun: async (id) => {
+    const paymentMethod = 'manual' as const;
     const state = get();
     const pr = state.payRuns.find(p => p.id === id);
     if (!pr || pr.status === 'paid' || pr.status === 'processing') return;
@@ -352,50 +344,12 @@ export const usePayrollStore = create<PayrollState>()(persist((set, get) => ({
       glEntryId = entry.id;
     }
 
-    // Handle Stripe payment if selected and staff has connected account
-    if (paymentMethod === 'stripe' && member.stripeAccountId && member.stripeOnboardingComplete && supabase) {
-      try {
-        const { data, error } = await supabase.functions.invoke('staff-payment', {
-          body: { tenantId: getActiveTenantId(),
-            action: 'process_payment',
-            stripeAccountId: member.stripeAccountId,
-            amount: pr.netPay,
-            staffName: member.name,
-            payRunId: pr.id,
-            periodStart: pr.periodStart,
-            periodEnd: pr.periodEnd,
-          },
-        });
-
-        if (error || !data?.transferId) {
-          const failUpdates = { status: 'failed' as const, glEntryId, withholdingGlEntryId };
-          set(st => ({
-            payRuns: st.payRuns.map(p => p.id === id ? { ...p, ...failUpdates } : p),
-          }));
-          if (isBackendEnabled) payrollSvc.updatePayRun(id, failUpdates);
-          return;
-        }
-
-        const successUpdates = { status: 'paid' as const, paidDate: today, glEntryId, withholdingGlEntryId, stripeTransferId: data.transferId };
-        set(st => ({
-          payRuns: st.payRuns.map(p => p.id === id ? { ...p, ...successUpdates } : p),
-        }));
-        if (isBackendEnabled) payrollSvc.updatePayRun(id, successUpdates);
-      } catch {
-        const failUpdates = { status: 'failed' as const, glEntryId, withholdingGlEntryId };
-        set(st => ({
-          payRuns: st.payRuns.map(p => p.id === id ? { ...p, ...failUpdates } : p),
-        }));
-        if (isBackendEnabled) payrollSvc.updatePayRun(id, failUpdates);
-      }
-    } else {
-      // Manual payment — mark paid after GL posting
-      const paidUpdates = { status: 'paid' as const, paidDate: today, glEntryId, withholdingGlEntryId };
-      set(st => ({
-        payRuns: st.payRuns.map(p => p.id === id ? { ...p, ...paidUpdates } : p),
-      }));
-      if (isBackendEnabled) payrollSvc.updatePayRun(id, paidUpdates);
-    }
+    // Paid outside the system: mark paid once the ledger entries are posted.
+    const paidUpdates = { status: 'paid' as const, paidDate: today, glEntryId, withholdingGlEntryId };
+    set(st => ({
+      payRuns: st.payRuns.map(p => p.id === id ? { ...p, ...paidUpdates } : p),
+    }));
+    if (isBackendEnabled) payrollSvc.updatePayRun(id, paidUpdates);
   },
 
   /* ── 1099s ─────────────────────────── */

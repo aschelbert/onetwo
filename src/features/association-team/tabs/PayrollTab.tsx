@@ -4,7 +4,7 @@ import { usePayrollStore } from '@/store/usePayrollStore';
 import type { StaffMember, TimeEntry, PayRun } from '@/store/usePayrollStore';
 import { useFinancialStore } from '@/store/useFinancialStore';
 import { useBuildingStore } from '@/store/useBuildingStore';
-import { supabase, getActiveTenantId } from '@/lib/supabase';
+import { getActiveTenantId } from '@/lib/supabase';
 
 /* ── Helpers ───────────────────────────────────────────────── */
 
@@ -20,7 +20,7 @@ const EMPTY_STAFF: Omit<StaffMember, 'id'> = { name: '', type: 'employee', role:
 /* ── Component ─────────────────────────────────────────────── */
 
 export default function PayrollTab() {
-  const { staff, timeEntries, payRuns, form1099s, addStaff, updateStaff, updateStaffStripe, addTimeEntry, updateTimeEntry, deleteTimeEntry, createPayRun, processPayRun, generate1099, markSent } = usePayrollStore();
+  const { staff, timeEntries, payRuns, form1099s, addStaff, updateStaff, addTimeEntry, updateTimeEntry, deleteTimeEntry, createPayRun, processPayRun, generate1099, markSent } = usePayrollStore();
   const workOrders = useFinancialStore(s => s.workOrders);
   const glEntries = useFinancialStore(s => s.generalLedger);
   const vendors = useBuildingStore(s => s.vendors);
@@ -88,19 +88,14 @@ export default function PayrollTab() {
 
   /* ── Process Payment modal ──────── */
   const [processModal, setProcessModal] = useState<PayRun | null>(null);
-  const [processMethod, setProcessMethod] = useState<'stripe' | 'manual'>('manual');
   const [processing, setProcessing] = useState(false);
 
-  const openProcessModal = (pr: PayRun) => {
-    const member = staff.find(s => s.id === pr.staffId);
-    setProcessMethod(member?.stripeAccountId && member.stripeOnboardingComplete ? 'stripe' : 'manual');
-    setProcessModal(pr);
-  };
+  const openProcessModal = (pr: PayRun) => setProcessModal(pr);
 
   const handleProcess = async () => {
     if (!processModal) return;
     setProcessing(true);
-    await processPayRun(processModal.id, processMethod);
+    await processPayRun(processModal.id);
     setProcessing(false);
     setProcessModal(null);
   };
@@ -111,52 +106,6 @@ export default function PayrollTab() {
   const stubTimeEntries = stubPayRun ? timeEntries.filter(e =>
     e.staffId === stubPayRun.staffId && e.date >= stubPayRun.periodStart && e.date <= stubPayRun.periodEnd
   ).sort((a, b) => a.date.localeCompare(b.date)) : [];
-
-  /* ── Stripe connect helpers ─────── */
-  const [stripeLoading, setStripeLoading] = useState<string | null>(null);
-
-  const handleConnectStripe = async (s: StaffMember) => {
-    if (!supabase) return;
-    setStripeLoading(s.id);
-    try {
-      const { data, error } = await supabase.functions.invoke('staff-payment', {
-        body: { tenantId: getActiveTenantId(), action: 'create_staff_account', staffName: s.name },
-      });
-      if (error || !data?.stripeAccountId) {
-        alert('Failed to create Stripe account');
-        setStripeLoading(null);
-        return;
-      }
-      updateStaffStripe(s.id, data.stripeAccountId, false);
-      if (data.onboardingUrl) window.open(data.onboardingUrl, '_blank');
-    } catch {
-      alert('Failed to connect Stripe');
-    }
-    setStripeLoading(null);
-  };
-
-  const handleCheckStripeStatus = async (s: StaffMember) => {
-    if (!supabase || !s.stripeAccountId) return;
-    setStripeLoading(s.id);
-    try {
-      const { data, error } = await supabase.functions.invoke('staff-payment', {
-        body: { tenantId: getActiveTenantId(), action: 'check_staff_status', stripeAccountId: s.stripeAccountId },
-      });
-      if (error) {
-        alert('Failed to check status');
-        setStripeLoading(null);
-        return;
-      }
-      if (data?.onboardingComplete) {
-        updateStaffStripe(s.id, s.stripeAccountId, true);
-      } else if (data?.onboardingUrl) {
-        window.open(data.onboardingUrl, '_blank');
-      }
-    } catch {
-      alert('Failed to check Stripe status');
-    }
-    setStripeLoading(null);
-  };
 
   /* ── 1099 state ────────────────── */
   const [year1099, setYear1099] = useState(2026);
@@ -260,7 +209,6 @@ export default function PayrollTab() {
                   <th className="px-4 py-3 font-medium">Role</th>
                   <th className="px-4 py-3 font-medium text-right">Rate</th>
                   <th className="px-4 py-3 font-medium">Status</th>
-                  <th className="px-4 py-3 font-medium">Stripe</th>
                   <th className="px-4 py-3 font-medium text-right">Actions</th>
                 </tr>
               </thead>
@@ -283,29 +231,6 @@ export default function PayrollTab() {
                       }`}>
                         {s.status === 'active' ? 'Active' : 'Inactive'}
                       </span>
-                    </td>
-                    <td className="px-4 py-3">
-                      {s.stripeAccountId && s.stripeOnboardingComplete ? (
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-700">
-                          Connected
-                        </span>
-                      ) : s.stripeAccountId && !s.stripeOnboardingComplete ? (
-                        <button
-                          onClick={() => handleCheckStripeStatus(s)}
-                          disabled={stripeLoading === s.id}
-                          className="text-xs text-indigo-600 hover:text-indigo-800 underline disabled:opacity-50"
-                        >
-                          {stripeLoading === s.id ? 'Checking...' : 'Complete Setup'}
-                        </button>
-                      ) : (
-                        <button
-                          onClick={() => handleConnectStripe(s)}
-                          disabled={stripeLoading === s.id}
-                          className="px-2 py-1 text-xs bg-indigo-600 text-white rounded-md hover:bg-indigo-700 disabled:opacity-50"
-                        >
-                          {stripeLoading === s.id ? 'Creating...' : 'Connect Stripe'}
-                        </button>
-                      )}
                     </td>
                     <td className="px-4 py-3 text-right">
                       <button onClick={() => openEditStaff(s)} className="text-ink-400 hover:text-ink-700 text-sm">Edit</button>
@@ -788,9 +713,8 @@ export default function PayrollTab() {
       {/* ── Process Payment Modal ────────────────── */}
       {processModal && (() => {
         const member = staff.find(s => s.id === processModal.staffId);
-        const stripeReady = member?.stripeAccountId && member.stripeOnboardingComplete;
         return (
-          <Modal title="Process Payment" subtitle={`${member?.name} — ${fmtDate(processModal.periodStart)} to ${fmtDate(processModal.periodEnd)}`} onClose={() => setProcessModal(null)}>
+          <Modal title="Record Payment" subtitle={`${member?.name} — ${fmtDate(processModal.periodStart)} to ${fmtDate(processModal.periodEnd)}`} onClose={() => setProcessModal(null)}>
             <div className="space-y-5">
               {/* Summary */}
               <div className="bg-ink-50 rounded-lg p-4 space-y-2 text-sm">
@@ -799,33 +723,14 @@ export default function PayrollTab() {
                 <div className="flex justify-between border-t border-ink-200 pt-2"><span className="text-ink-900 font-medium">Net Payment</span><span className="font-bold text-ink-900">{fmt$(processModal.netPay)}</span></div>
               </div>
 
-              {/* Method selection */}
-              <div>
-                <label className="block text-sm font-medium text-ink-700 mb-3">Payment Method</label>
-                <div className="space-y-2">
-                  <label className={`flex items-center gap-3 p-3 border rounded-lg cursor-pointer transition-colors ${processMethod === 'stripe' ? 'border-indigo-300 bg-indigo-50' : 'border-ink-200 hover:bg-ink-50'} ${!stripeReady ? 'opacity-50 cursor-not-allowed' : ''}`}>
-                    <input type="radio" name="payMethod" value="stripe" checked={processMethod === 'stripe'} onChange={() => setProcessMethod('stripe')} disabled={!stripeReady} className="text-indigo-600" />
-                    <div>
-                      <p className="text-sm font-medium text-ink-900">Stripe Transfer</p>
-                      <p className="text-xs text-ink-500">{stripeReady ? 'Send directly to connected Stripe account' : 'Staff must connect Stripe first'}</p>
-                    </div>
-                  </label>
-                  <label className={`flex items-center gap-3 p-3 border rounded-lg cursor-pointer transition-colors ${processMethod === 'manual' ? 'border-indigo-300 bg-indigo-50' : 'border-ink-200 hover:bg-ink-50'}`}>
-                    <input type="radio" name="payMethod" value="manual" checked={processMethod === 'manual'} onChange={() => setProcessMethod('manual')} className="text-indigo-600" />
-                    <div>
-                      <p className="text-sm font-medium text-ink-900">Manual / Offline</p>
-                      <p className="text-xs text-ink-500">Record payment processed outside the system (check, cash, etc.)</p>
-                    </div>
-                  </label>
-                </div>
-              </div>
+              <p className="text-sm text-ink-600">This records a payment you have made outside ONE two (check, bank transfer, cash) and posts it to the ledger. It does not send any money.</p>
 
               {/* Actions */}
               <div className="flex justify-end gap-3 pt-2">
                 <button onClick={() => setProcessModal(null)} className="px-4 py-2 text-ink-700 hover:text-ink-900 font-medium">Cancel</button>
                 <button onClick={handleProcess} disabled={processing}
                   className="px-6 py-2 bg-emerald-600 text-white rounded-lg font-medium hover:bg-emerald-700 disabled:opacity-50">
-                  {processing ? 'Processing...' : `Process ${fmt$(processModal.netPay)}`}
+                  {processing ? 'Recording...' : `Record ${fmt$(processModal.netPay)} as paid`}
                 </button>
               </div>
             </div>

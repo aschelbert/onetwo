@@ -106,7 +106,6 @@ describe('edge functions act on the building the request names', () => {
     { fn: 'send-announcement', body: { title: 'Water off', announcementBody: 'Tuesday 9 to 11', recipients: [{ email: 'owner@example.com', name: 'Owner' }] } },
     { fn: 'send-meeting-notice', body: { title: 'Board meeting', date: '2027-01-12', time: '19:00', recipients: [{ email: 'owner@example.com', name: 'Owner' }] } },
     { fn: 'chargebee-portal', body: { origin: 'https://oak.getonetwo.com' } },
-    { fn: 'staff-payment', body: { action: 'check_staff_status', stripeAccountId: 'acct_1' }, reads: false },
     { fn: 'connect-mail-provider', body: { action: 'disconnect' } },
   ];
 
@@ -161,6 +160,33 @@ describe('edge functions act on the building the request names', () => {
       });
     });
   }
+});
+
+describe('staff-payment: Stripe payouts are switched off', () => {
+  let handler: Handler;
+  beforeAll(async () => { handler = await load('staff-payment'); });
+
+  const actions: Array<Record<string, unknown>> = [
+    { action: 'process_payment', stripeAccountId: 'acct_attacker', amount: 50000, payRunId: 'pr-1' },
+    { action: 'create_staff_account', staffName: 'Someone' },
+    { action: 'check_staff_status', stripeAccountId: 'acct_attacker' },
+  ];
+
+  for (const body of actions) {
+    it(`refuses ${body.action} from a board member and never reaches Stripe`, async () => {
+      const res = await post(handler, { ...body, tenantId: MAPLE }, 'sam-token');
+      expect(res.status).toBe(403);
+      expect((await res.json()).code).toBe('staff_payouts_unavailable');
+      expect(sentOutside()).toEqual([]);
+      expect(writes()).toEqual([]);
+    });
+  }
+
+  it('refuses a signed-out request', async () => {
+    const res = await post(handler, actions[0], 'anon-key');
+    expect(res.status).toBe(401);
+    expect(sentOutside()).toEqual([]);
+  });
 });
 
 describe('calendar-feed', () => {
