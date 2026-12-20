@@ -1,3 +1,4 @@
+import { caseLabel } from '../caseLabel';
 import { useEffect, useMemo, useState } from 'react';
 import { useFinancialStore } from '@/store/useFinancialStore';
 import { useLetterStore } from '@/store/useLetterStore';
@@ -92,7 +93,7 @@ export default function MediationFrame({ snap, dispute: d, me, onBack, onOpenCas
       <header className="flex flex-col gap-2">
         <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-2 text-sm text-ux2-muted">
           <button type="button" onClick={onBack} className="font-semibold text-ux2-teal hover:underline">Current Actions</button>
-          {d.caseId && <><span>/</span><button type="button" onClick={() => onOpenCase(d.caseId!)} className="font-semibold text-ux2-teal hover:underline">{d.caseId}</button></>}
+          {d.caseId && <><span>/</span><button type="button" onClick={() => onOpenCase(d.caseId!)} className="font-semibold text-ux2-teal hover:underline">{caseLabel(d.caseId, c?.title)}</button></>}
           <span>/</span><span className="text-ux2-ink">Mediation</span>
         </nav>
         <div className="flex flex-wrap items-start justify-between gap-3">

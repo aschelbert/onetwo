@@ -210,6 +210,8 @@ export type SignResult = { ok: true } | { ok: false; error: 'changed' | 'name' |
 interface DisputesState {
   /** The board as `tenant_users` has it, on a live building. Who can lead is worked out from this. */
   roster: TenantUserRow[];
+  /** True once the board list has been read. Until then nobody can be named lead. */
+  rosterReady: boolean;
   /** Everything the flag form sets in motion: the dispute, the hold on the action, the note, the draft. */
   flagDispute: (input: FlagInput) => Promise<Dispute | null>;
   /** What one side said and what matters underneath. */
@@ -297,6 +299,7 @@ export const useDisputesStore = create<DisputesState>()((set, get) => ({
   terms: [],
   events: [],
   roster: [],
+  rosterReady: !isBackendEnabled,
   agreements: [],
   signatures: [],
   plans: [],
@@ -312,8 +315,8 @@ export const useDisputesStore = create<DisputesState>()((set, get) => ({
       supabase.from('tenant_users').select('id, user_id, role, role_key, board_title, unit, name, email, status').eq('tenant_id', tenantId),
     ]);
     // The board list is read on its own: without it nobody can be named lead, but the disputes still load.
-    if (tu.error) logDbError('load board for disputes error:', tu.error);
-    else set({ roster: (tu.data || []) as TenantUserRow[] });
+    if (tu.error) { logDbError('load board for disputes error:', tu.error); set({ rosterReady: true }); }
+    else set({ roster: (tu.data || []) as TenantUserRow[], rosterReady: true });
     const failed = d.error || p.error || t.error || e.error;
     if (failed) { logDbError('load disputes error:', failed); return; }
     set({

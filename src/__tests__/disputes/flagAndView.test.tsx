@@ -3,13 +3,14 @@
  * demo building with disputes on.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useBuildingStore } from '@/store/useBuildingStore';
 import { useIssuesStore } from '@/store/useIssuesStore';
 import { useLetterStore } from '@/store/useLetterStore';
 import { useDisputesStore } from '@/store/useDisputesStore';
+import { caseLabel } from '@/ux2/boardroom/caseLabel';
 import { HOLD_REASON } from '@/ux2/boardroom/disputes/defaults';
 import type { Dispute, DisputeParty } from '@/types/disputes';
 import type { CaseTrackerCase } from '@/types/issues';
@@ -71,7 +72,7 @@ beforeEach(() => {
   useBuildingStore.setState({ board: BOARD });
   useIssuesStore.setState({ cases: [{ ...ACTION }] });
   useLetterStore.setState({ letters: [] });
-  useDisputesStore.setState({ disputes: [], parties: [], terms: [], events: [], roster: [], saveError: null });
+  useDisputesStore.setState({ disputes: [], parties: [], terms: [], events: [], roster: [], rosterReady: true, saveError: null });
   signIn('Robert Mitchell');
 });
 
@@ -114,6 +115,24 @@ describe('Flag a dispute, on an action', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Flag a dispute' }));
     expect(document.querySelector('[data-lead]')!.textContent).toBe('Nobody on the board is neutral');
     expect(screen.getByRole('button', { name: 'Open dispute and look for an outside mediator' })).toBeTruthy();
+  });
+
+  it('waits for the board list before naming a lead, and cannot be opened until it arrives', () => {
+    useDisputesStore.setState({ rosterReady: false });
+    signIn('Jennifer Adams');
+    renderAt('/boardroom?view=case:a1');
+    fireEvent.click(screen.getByRole('button', { name: 'Flag a dispute' }));
+    expect(document.querySelector('[data-lead]')!.textContent).toBe('Loading the board');
+    expect((screen.getByRole('button', { name: 'Loading the board' }) as HTMLButtonElement).disabled).toBe(true);
+    act(() => { useDisputesStore.setState({ rosterReady: true }); });
+    expect(document.querySelector('[data-lead]')!.textContent).toBe('You');
+    expect(screen.getByRole('button', { name: 'Open dispute' })).toBeTruthy();
+  });
+
+  it('names the action by its title in a breadcrumb when its id is a row id', () => {
+    expect(caseLabel('c1', 'Late fee')).toBe('c1');
+    expect(caseLabel('30a998b7-6ad9-4bb5-87bb-a934b5762e19', 'Late fee')).toBe('Late fee');
+    expect(caseLabel('30a998b7-6ad9-4bb5-87bb-a934b5762e19', '')).toBe('Action');
   });
 
   it('Cancel removes the form and writes nothing', () => {
