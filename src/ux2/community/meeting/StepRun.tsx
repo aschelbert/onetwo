@@ -9,12 +9,15 @@
 import { useEffect, useState } from 'react';
 import { useMeetingsStore } from '@/store/useMeetingsStore';
 import { useBuildingStore } from '@/store/useBuildingStore';
-import { Button, Card, Chip, Inner, SectionLabel, Cell, Why, Field, INPUT } from '../../components';
+import { Button, Card, Chip, Inner, LinkButton, SectionLabel, Cell, Why, Field, INPUT } from '../../components';
 import { METHOD_LABEL, MODE_LABEL, attendanceCounts, boardVotesNeeded, composeMinutes, defaultVote, resultLine, tallyBoardVote, tallyOwnerVote, type AgendaItem, type AttendanceMode, type BallotMethod, type RollCallChoice, type UnitAttendance } from '../meetingRecord';
 import { AttachmentList } from './Attachments';
 import type { MeetingCtx } from './useMeeting';
+import AfterHeatedCard from '../floor/AfterHeatedCard';
 import SlowRoomPanel from '../floor/SlowRoomPanel';
-import { floorLine } from '../floor/floorMinutes';
+import { afterCards } from '../floor/after';
+import { parkedSummary } from '../floor/park';
+import { floorAddition } from '../floor/floorMinutes';
 import { useRecessOn } from '../floor/hooks';
 import { restate } from '../floor/restate';
 import { DEFAULT_SPEAKER_SECONDS, isSlowed, type ItemFloor } from '../floor/types';
@@ -33,7 +36,7 @@ function MinutesField({ item, disabled, onSave }: { item: AgendaItem; disabled: 
     const t = setTimeout(() => onSave(text), 1500);
     return () => clearTimeout(t);
   }, [text]); // eslint-disable-line react-hooks/exhaustive-deps
-  return <textarea aria-label={`Minutes for ${item.title}`} rows={3} disabled={disabled} value={text} onChange={e => setText(e.target.value)} onBlur={() => { if (text !== item.minutes) onSave(text); }} placeholder="What was said and decided" className="w-full rounded-[12px] border border-ux2-line bg-white px-3 py-2.5 text-sm leading-[1.55] text-ux2-ink disabled:bg-ux2-surface" />;
+  return <textarea id={`minutes-${item.id}`} aria-label={`Minutes for ${item.title}`} rows={3} disabled={disabled} value={text} onChange={e => setText(e.target.value)} onBlur={() => { if (text !== item.minutes) onSave(text); }} placeholder="What was said and decided" className="w-full rounded-[12px] border border-ux2-line bg-white px-3 py-2.5 text-sm leading-[1.55] text-ux2-ink disabled:bg-ux2-surface" />;
 }
 
 function OwnerVotePanel({ ctx, item, locked }: { ctx: MeetingCtx; item: AgendaItem; locked: boolean }) {
@@ -214,9 +217,11 @@ export default function StepRun({ ctx }: { ctx: MeetingCtx }) {
   };
   const adjourn = () => {
     const at = nowIso();
+    const floors = ctx.freshPrivate().floor ?? {};
     const closed = ctx.fresh().map(it => {
       let vote = it.vote;
-      if (vote && vote.status !== 'closed') vote = { ...vote, status: 'closed', result: vote.who === 'owners' ? tallyOwnerVote(vote, ctx.ballotsFor(it.id), ctx.units, snap.viewer.name, at) : tallyBoardVote(vote, ctx.boardNames, snap.viewer.name, at) };
+      // A tabled item was not decided: its vote stays a draft and comes back with the item.
+      if (vote && vote.status !== 'closed' && floors[it.id]?.exit !== 'parked') vote = { ...vote, status: 'closed', result: vote.who === 'owners' ? tallyOwnerVote(vote, ctx.ballotsFor(it.id), ctx.units, snap.viewer.name, at) : tallyBoardVote(vote, ctx.boardNames, snap.viewer.name, at) };
       return { ...it, endedAt: it.endedAt ?? (it.startedAt ? at : undefined), vote };
     });
     ctx.setItems(closed);
@@ -244,6 +249,7 @@ export default function StepRun({ ctx }: { ctx: MeetingCtx }) {
   const anySlowed = recess && !ended && !locked && items.some(it => isSlowed(ctx.floorOf(it.id)));
   return (
     <div className="flex flex-col gap-3">
+      {recess && ended && !sealed && afterCards(items, ctx.floor).map(it => <AfterHeatedCard key={it.id} ctx={ctx} item={it} floor={ctx.floor[it.id]} />)}
       {ended && (
         <Card aria-label="Approve the minutes" tone={sealed ? 'surface' : 'outline'} className="gap-2">
           <div className="flex flex-wrap items-center justify-between gap-2"><SectionLabel>Minutes · {sealed ? `approved ${m.minutesApprovedAt?.slice(0, 10)}` : `${approvals.length} of ${majority} approvals`}</SectionLabel><Chip tone={sealed ? 'sage' : 'amber'}>{sealed ? 'Approved' : 'Waiting on the board'}</Chip></div>
@@ -278,7 +284,7 @@ export default function StepRun({ ctx }: { ctx: MeetingCtx }) {
             const fl = recess ? ctx.floorOf(it.id) : undefined;
             const slowed = isSlowed(fl) && !ended && !locked;
             const canSlow = recess && on && !locked && !slowed;
-            const added = fl?.endedAt ? floorLine(fl) : '';
+            const added = fl?.endedAt ? floorAddition(it, fl) : '';
             return (
               <article key={it.id} id={`run-${it.id}`} aria-label={`Item ${i + 1}: ${it.title}`} className={`flex gap-3 rounded-[14px] border bg-white px-3.5 py-3 ${on ? 'border-2 border-ux2-plum' : 'border-ux2-line'}`}>
                 <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-bold text-white ${it.endedAt || it.vote?.status === 'closed' ? 'bg-ux2-sage' : on ? 'bg-ux2-plum' : 'bg-ux2-navy'}`}>{i + 1}</span>
@@ -286,6 +292,12 @@ export default function StepRun({ ctx }: { ctx: MeetingCtx }) {
                   <div className="flex flex-wrap justify-between gap-2"><span className="font-semibold text-ux2-ink">{it.title}</span><span className="text-xs text-ux2-muted">{it.startedAt ? `${hhmm(it.startedAt)}${it.endedAt ? ` – ${hhmm(it.endedAt)}` : ' –'}` : 'Not reached'}</span></div>
                   <AttachmentList atts={atts} />
                   {slowed && fl && <SlowRoomPanel ctx={ctx} item={it} itemNumber={i + 1} floor={fl} />}
+                  {fl?.parked && (
+                    <Inner className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-sm text-ux2-ink">{parkedSummary(fl.parked)}</span>
+                      {fl.parked.actionId && <LinkButton size="sm" to={`/boardroom?view=case:${fl.parked.actionId}`}>Open the action</LinkButton>}
+                    </Inner>
+                  )}
                   <MinutesField item={it} disabled={locked} onSave={text => ctx.patchItem(it.id, { minutes: text })} />
                   {slowed && <Why>Record what was decided and disclosed. Leave the argument out.</Why>}
                   {added && <Why>The minutes will add: {added}</Why>}

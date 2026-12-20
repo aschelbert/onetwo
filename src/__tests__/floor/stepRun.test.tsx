@@ -146,13 +146,26 @@ describe('Recess in the running meeting', () => {
     expect(floor()).toMatchObject({ recessMinutes: 5 });
     expect(within(roof()).getByRole('timer', { name: /left in the recess/ })).toBeTruthy();
     expect(within(roof()).getByText(/only on your screen/)).toBeTruthy();
-    expect((within(roof()).getByRole('button', { name: 'Park it' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(roof()).getByRole('button', { name: 'Park it' }) as HTMLButtonElement).disabled).toBe(false);
     const until = new Date(floor()!.recessUntil!).getTime();
     fireEvent.click(within(roof()).getByRole('button', { name: 'Add 5 minutes' }));
     expect(new Date(floor()!.recessUntil!).getTime() - until).toBe(5 * 60_000);
     expect(floor()!.recessMinutes).toBe(10);
     fireEvent.click(within(roof()).getByRole('button', { name: 'Resume now' }));
     expect(floor()!.recessUntil).toBeUndefined();
+    expect(within(roof()).getByRole('form', { name: 'Add a speaker' })).toBeTruthy();
+  });
+
+  it('resuming a recess with Park it opens the park form', () => {
+    setup();
+    fireEvent.click(within(roof()).getByRole('button', { name: HEATED }));
+    fireEvent.click(within(roof()).getByRole('button', { name: /Call a recess/ }));
+    fireEvent.click(within(roof()).getByRole('button', { name: 'Start the recess' }));
+    fireEvent.click(within(roof()).getByRole('button', { name: 'Park it' }));
+    fireEvent.click(within(roof()).getByRole('button', { name: 'Resume now' }));
+    expect(floor()!.recessUntil).toBeUndefined();
+    expect(within(roof()).getByRole('form', { name: 'Park this item' })).toBeTruthy();
+    fireEvent.click(within(roof()).getByRole('button', { name: 'Back' }));
     expect(within(roof()).getByRole('form', { name: 'Add a speaker' })).toBeTruthy();
   });
 

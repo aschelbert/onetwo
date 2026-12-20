@@ -8,10 +8,10 @@ import { clockLeft, spokenLeft } from './hooks';
 import { nextSpeaker } from './queue';
 import type { ItemFloor } from './types';
 
-export type ResumeChoice = 'queue' | 'straw_poll';
-const CHOICES: { id: ResumeChoice | 'park'; label: string; disabled?: boolean }[] = [
+export type ResumeChoice = 'queue' | 'park' | 'straw_poll';
+const CHOICES: { id: ResumeChoice; label: string }[] = [
   { id: 'queue', label: 'Finish the queue' },
-  { id: 'park', label: 'Park it', disabled: true },
+  { id: 'park', label: 'Park it' },
   { id: 'straw_poll', label: 'Straw poll' },
 ];
 
@@ -45,12 +45,12 @@ export default function RecessView({ floor, itemNumber, now, quietWord, onAddMin
           <div className="text-sm font-semibold text-ux2-ink">How do you want to resume?</div>
           <div role="group" aria-label="How to resume" className="flex flex-wrap gap-1.5">
             {CHOICES.map(c => (
-              <button key={c.id} type="button" disabled={c.disabled} title={c.disabled ? 'Arrives with the next release' : undefined} aria-pressed={choice === c.id}
-                onClick={() => setChoice(c.id as ResumeChoice)}
-                className={`min-h-[44px] rounded-full border px-4 text-[13px] font-semibold disabled:cursor-not-allowed disabled:opacity-55 ${choice === c.id ? 'border-ux2-navy bg-ux2-navy text-white' : 'border-ux2-line-strong bg-white text-ux2-ink hover:bg-ux2-surface'}`}>{c.label}</button>
+              <button key={c.id} type="button" aria-pressed={choice === c.id}
+                onClick={() => setChoice(c.id)}
+                className={`min-h-[44px] rounded-full border px-4 text-[13px] font-semibold ${choice === c.id ? 'border-ux2-navy bg-ux2-navy text-white' : 'border-ux2-line-strong bg-white text-ux2-ink hover:bg-ux2-surface'}`}>{c.label}</button>
             ))}
           </div>
-          <Why>Park it arrives with the next release.</Why>
+          <Why>Park it tables the item and sends two people away to bring back options.</Why>
         </Inner>
         <div className="flex flex-wrap gap-2">
           <Button variant="ghost" onClick={() => onAddMinutes(5)}>Add 5 minutes</Button>
