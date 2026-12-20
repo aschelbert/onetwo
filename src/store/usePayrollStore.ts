@@ -7,6 +7,14 @@ import { generateLocalId } from '@/lib/generateId';
 import { WAGE_YEARS, wageRecordLocked, weeks } from '@/lib/retention';
 import { useActionRecordsStore } from './useActionRecordsStore';
 
+/**
+ * Paying staff through Stripe is off until payouts are funded by the building
+ * (today a transfer would leave the platform's own Stripe balance). The
+ * staff-payment function refuses process_payment unless its project sets
+ * STAFF_PAYOUTS_ENABLED; this is the matching switch for the screens.
+ */
+export const STAFF_PAYOUTS_AVAILABLE = import.meta.env.VITE_STAFF_PAYOUTS_ENABLED === 'true';
+
 /* ── Types ─────────────────────────────────────────────────── */
 
 export interface StaffMember {
@@ -173,13 +181,14 @@ export const usePayrollStore = create<PayrollState>()(persist((set, get) => ({
     if (isBackendEnabled) payrollSvc.updateStaff(id, u);
   },
 
+  // Shows what the staff-payment function recorded. The database keeps these
+  // two columns for that function alone, so nothing is saved from here.
   updateStaffStripe: (staffId, stripeAccountId, onboardingComplete) => {
     set(st => ({
       staff: st.staff.map(s =>
         s.id === staffId ? { ...s, stripeAccountId, stripeOnboardingComplete: onboardingComplete } : s
       ),
     }));
-    if (isBackendEnabled) payrollSvc.updateStaff(staffId, { stripeAccountId, stripeOnboardingComplete: onboardingComplete });
   },
 
   /* ── Time entries ──────────────────── */
@@ -353,18 +362,12 @@ export const usePayrollStore = create<PayrollState>()(persist((set, get) => ({
     }
 
     // Handle Stripe payment if selected and staff has connected account
-    if (paymentMethod === 'stripe' && member.stripeAccountId && member.stripeOnboardingComplete && supabase) {
+    if (paymentMethod === 'stripe' && STAFF_PAYOUTS_AVAILABLE && member.stripeAccountId && member.stripeOnboardingComplete && supabase) {
       try {
         const { data, error } = await supabase.functions.invoke('staff-payment', {
-          body: {
-            action: 'process_payment',
-            stripeAccountId: member.stripeAccountId,
-            amount: pr.netPay,
-            staffName: member.name,
-            payRunId: pr.id,
-            periodStart: pr.periodStart,
-            periodEnd: pr.periodEnd,
-          },
+          // The pay run names the staff member and the amount; the server
+          // reads both from the building's own records.
+          body: { action: 'process_payment', payRunId: pr.id, tenantId: getActiveTenantId() },
         });
 
         if (error || !data?.transferId) {

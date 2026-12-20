@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
 import Modal from '@/components/ui/Modal';
-import { usePayrollStore } from '@/store/usePayrollStore';
+import { usePayrollStore, STAFF_PAYOUTS_AVAILABLE } from '@/store/usePayrollStore';
 import type { StaffMember, TimeEntry, PayRun } from '@/store/usePayrollStore';
 import { useFinancialStore } from '@/store/useFinancialStore';
 import { useBuildingStore } from '@/store/useBuildingStore';
@@ -93,7 +93,7 @@ export default function PayrollTab() {
 
   const openProcessModal = (pr: PayRun) => {
     const member = staff.find(s => s.id === pr.staffId);
-    setProcessMethod(member?.stripeAccountId && member.stripeOnboardingComplete ? 'stripe' : 'manual');
+    setProcessMethod(STAFF_PAYOUTS_AVAILABLE && member?.stripeAccountId && member.stripeOnboardingComplete ? 'stripe' : 'manual');
     setProcessModal(pr);
   };
 
@@ -115,12 +115,14 @@ export default function PayrollTab() {
   /* ── Stripe connect helpers ─────── */
   const [stripeLoading, setStripeLoading] = useState<string | null>(null);
 
+  // The server finds the staff record and its Stripe account itself; the
+  // browser only names the record and shows what the server recorded.
   const handleConnectStripe = async (s: StaffMember) => {
     if (!supabase) return;
     setStripeLoading(s.id);
     try {
       const { data, error } = await supabase.functions.invoke('staff-payment', {
-        body: { action: 'create_staff_account', staffName: s.name },
+        body: { action: 'create_staff_account', staffId: s.id, tenantId: getActiveTenantId() },
       });
       if (error || !data?.stripeAccountId) {
         alert('Failed to create Stripe account');
@@ -140,7 +142,7 @@ export default function PayrollTab() {
     setStripeLoading(s.id);
     try {
       const { data, error } = await supabase.functions.invoke('staff-payment', {
-        body: { action: 'check_staff_status', stripeAccountId: s.stripeAccountId },
+        body: { action: 'check_staff_status', staffId: s.id, tenantId: getActiveTenantId() },
       });
       if (error) {
         alert('Failed to check status');
@@ -285,7 +287,9 @@ export default function PayrollTab() {
                       </span>
                     </td>
                     <td className="px-4 py-3">
-                      {s.stripeAccountId && s.stripeOnboardingComplete ? (
+                      {!STAFF_PAYOUTS_AVAILABLE ? (
+                        <span className="text-xs text-ink-400">Not available yet</span>
+                      ) : s.stripeAccountId && s.stripeOnboardingComplete ? (
                         <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-700">
                           Connected
                         </span>
@@ -788,7 +792,7 @@ export default function PayrollTab() {
       {/* ── Process Payment Modal ────────────────── */}
       {processModal && (() => {
         const member = staff.find(s => s.id === processModal.staffId);
-        const stripeReady = member?.stripeAccountId && member.stripeOnboardingComplete;
+        const stripeReady = STAFF_PAYOUTS_AVAILABLE && member?.stripeAccountId && member.stripeOnboardingComplete;
         return (
           <Modal title="Process Payment" subtitle={`${member?.name} — ${fmtDate(processModal.periodStart)} to ${fmtDate(processModal.periodEnd)}`} onClose={() => setProcessModal(null)}>
             <div className="space-y-5">
@@ -807,7 +811,7 @@ export default function PayrollTab() {
                     <input type="radio" name="payMethod" value="stripe" checked={processMethod === 'stripe'} onChange={() => setProcessMethod('stripe')} disabled={!stripeReady} className="text-indigo-600" />
                     <div>
                       <p className="text-sm font-medium text-ink-900">Stripe Transfer</p>
-                      <p className="text-xs text-ink-500">{stripeReady ? 'Send directly to connected Stripe account' : 'Staff must connect Stripe first'}</p>
+                      <p className="text-xs text-ink-500">{stripeReady ? 'Send directly to connected Stripe account' : STAFF_PAYOUTS_AVAILABLE ? 'Staff must connect Stripe first' : 'Not available yet'}</p>
                     </div>
                   </label>
                   <label className={`flex items-center gap-3 p-3 border rounded-lg cursor-pointer transition-colors ${processMethod === 'manual' ? 'border-indigo-300 bg-indigo-50' : 'border-ink-200 hover:bg-ink-50'}`}>
