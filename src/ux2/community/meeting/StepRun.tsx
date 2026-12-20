@@ -13,6 +13,11 @@ import { Button, Card, Chip, Inner, SectionLabel, Cell, Why, Field, INPUT } from
 import { METHOD_LABEL, MODE_LABEL, attendanceCounts, boardVotesNeeded, composeMinutes, defaultVote, resultLine, tallyBoardVote, tallyOwnerVote, type AgendaItem, type AttendanceMode, type BallotMethod, type RollCallChoice, type UnitAttendance } from '../meetingRecord';
 import { AttachmentList } from './Attachments';
 import type { MeetingCtx } from './useMeeting';
+import SlowRoomPanel from '../floor/SlowRoomPanel';
+import { floorLine } from '../floor/floorMinutes';
+import { useRecessOn } from '../floor/hooks';
+import { restate } from '../floor/restate';
+import { DEFAULT_SPEAKER_SECONDS, isSlowed, type ItemFloor } from '../floor/types';
 
 const nowIso = () => new Date().toISOString();
 const hhmm = (iso?: string) => (iso ? new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '');
@@ -185,6 +190,16 @@ export default function StepRun({ ctx }: { ctx: MeetingCtx }) {
   const majority = Math.floor(ctx.boardNames.length / 2) + 1;
   const sealed = !!m.minutesApprovedAt || (legacy && approvals.length > 0);
   const current = m.session?.currentItemId ?? items.find(i => !i.endedAt)?.id;
+  // Recess: slowing a heated item. Board only, and only where the building has it.
+  const recess = useRecessOn() && ctx.isBoard;
+  const whyKey = `onetwo-recess-why-${m.id}`;
+  const [whySeen, setWhySeen] = useState(() => { try { return localStorage.getItem(whyKey) === '1'; } catch { return true; } });
+  const dismissWhy = () => { setWhySeen(true); try { localStorage.setItem(whyKey, '1'); } catch { /* shown again next time */ } };
+  const slow = (it: AgendaItem) => {
+    const floor: ItemFloor = { slowedAt: nowIso(), slowedBy: snap.viewer.name, question: restate({ title: it.title, voteQuestion: it.vote?.question }), speakerSeconds: DEFAULT_SPEAKER_SECONDS, queue: [] };
+    // A whole new record: slowing an item a second time starts it clean.
+    ctx.setFloor(it.id, () => ({ concern: undefined, recessUntil: undefined, recessMinutes: undefined, strawPoll: undefined, exit: undefined, endedAt: undefined, ...floor }));
+  };
 
   const start = () => {
     const at = nowIso();
@@ -205,7 +220,9 @@ export default function StepRun({ ctx }: { ctx: MeetingCtx }) {
       return { ...it, endedAt: it.endedAt ?? (it.startedAt ? at : undefined), vote };
     });
     ctx.setItems(closed);
-    update(m.id, { endedAt: at, status: 'COMPLETED', minutes: composeMinutes(closed, `${m.title} · ${m.date}`), attendees: { ...m.attendees, owners: ctx.present.map(a => a.owner || `Unit ${a.unit}`) } });
+    // An item still slowed when the meeting ends leaves the floor with it, so its neutral line is in the minutes.
+    for (const [id, f] of Object.entries(ctx.freshPrivate().floor ?? {})) if (isSlowed(f)) ctx.setFloor(id, { exit: 'resumed', endedAt: at, recessUntil: undefined });
+    update(m.id, { endedAt: at, status: 'COMPLETED', minutes: composeMinutes(closed, `${m.title} · ${m.date}`, ctx.freshPrivate().floor), attendees: { ...m.attendees, owners: ctx.present.map(a => a.owner || `Unit ${a.unit}`) } });
     ctx.updateSession({ currentItemId: undefined });
   };
   const doApprove = () => {
@@ -224,6 +241,7 @@ export default function StepRun({ ctx }: { ctx: MeetingCtx }) {
   }
 
   const locked = sealed;
+  const anySlowed = recess && !ended && !locked && items.some(it => isSlowed(ctx.floorOf(it.id)));
   return (
     <div className="flex flex-col gap-3">
       {ended && (
@@ -236,7 +254,8 @@ export default function StepRun({ ctx }: { ctx: MeetingCtx }) {
         </Card>
       )}
       {legacy && m.minutes && <Card aria-label="Minutes as recorded" className="gap-2"><SectionLabel>Minutes as recorded</SectionLabel><Inner className="whitespace-pre-wrap text-sm leading-[1.55] text-ux2-ink">{m.minutes}</Inner><Why>Recorded before minutes were kept item by item.</Why></Card>}
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,0.62fr)_minmax(0,1.75fr)_minmax(0,0.9fr)]">
+      {/* While an item is slowed its panel needs the room: the items take the attendance column and attendance drops below. */}
+      <div className={`grid grid-cols-1 gap-3 ${anySlowed ? 'lg:grid-cols-[minmax(0,0.62fr)_minmax(0,2.65fr)]' : 'lg:grid-cols-[minmax(0,0.62fr)_minmax(0,1.75fr)_minmax(0,0.9fr)]'}`}>
         <nav aria-label="Agenda" className="flex flex-col gap-1 self-start rounded-[22px] border border-ux2-line bg-ux2-surface p-3">
           <SectionLabel className="px-1.5 pb-1">Agenda</SectionLabel>
           {items.map((it, i) => {
@@ -245,7 +264,8 @@ export default function StepRun({ ctx }: { ctx: MeetingCtx }) {
             return (
               <button key={it.id} type="button" onClick={() => { if (!ended) goTo(it.id); document.getElementById(`run-${it.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }} className={`flex items-start gap-2.5 rounded-[12px] px-2.5 py-2 text-left text-[13px] ${on ? 'bg-ux2-navy text-white' : done ? 'text-ux2-muted' : 'text-ux2-ink hover:bg-white'}`}>
                 <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-full text-[11px] font-bold ${on ? 'bg-ux2-cyan text-ux2-navy' : done ? 'bg-ux2-sage-tint text-ux2-sage' : 'bg-ux2-line text-ux2-ink'}`}>{done && !on ? '✓' : i + 1}</span>
-                <span className={on ? 'font-semibold' : ''}>{it.title}{on && it.vote?.status === 'open' ? ' · voting' : ''}</span>
+                <span className={`min-w-0 flex-1 ${on ? 'font-semibold' : ''}`}>{it.title}{on && it.vote?.status === 'open' ? ' · voting' : ''}</span>
+                {recess && !ended && isSlowed(ctx.floorOf(it.id)) && <Chip tone="cyan" className="shrink-0">Slowed</Chip>}
               </button>
             );
           })}
@@ -255,17 +275,30 @@ export default function StepRun({ ctx }: { ctx: MeetingCtx }) {
           {items.map((it, i) => {
             const on = !ended && it.id === current;
             const atts = ctx.attachmentsOf(it);
+            const fl = recess ? ctx.floorOf(it.id) : undefined;
+            const slowed = isSlowed(fl) && !ended && !locked;
+            const canSlow = recess && on && !locked && !slowed;
+            const added = fl?.endedAt ? floorLine(fl) : '';
             return (
               <article key={it.id} id={`run-${it.id}`} aria-label={`Item ${i + 1}: ${it.title}`} className={`flex gap-3 rounded-[14px] border bg-white px-3.5 py-3 ${on ? 'border-2 border-ux2-plum' : 'border-ux2-line'}`}>
                 <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-bold text-white ${it.endedAt || it.vote?.status === 'closed' ? 'bg-ux2-sage' : on ? 'bg-ux2-plum' : 'bg-ux2-navy'}`}>{i + 1}</span>
                 <div className="flex min-w-0 flex-1 flex-col gap-2">
                   <div className="flex flex-wrap justify-between gap-2"><span className="font-semibold text-ux2-ink">{it.title}</span><span className="text-xs text-ux2-muted">{it.startedAt ? `${hhmm(it.startedAt)}${it.endedAt ? ` – ${hhmm(it.endedAt)}` : ' –'}` : 'Not reached'}</span></div>
                   <AttachmentList atts={atts} />
+                  {slowed && fl && <SlowRoomPanel ctx={ctx} item={it} itemNumber={i + 1} floor={fl} />}
                   <MinutesField item={it} disabled={locked} onSave={text => ctx.patchItem(it.id, { minutes: text })} />
+                  {slowed && <Why>Record what was decided and disclosed. Leave the argument out.</Why>}
+                  {added && <Why>The minutes will add: {added}</Why>}
                   {it.vote?.who === 'owners' && <OwnerVotePanel ctx={ctx} item={it} locked={locked} />}
                   {it.vote?.who === 'board' && <BoardVotePanel ctx={ctx} item={it} locked={locked} />}
                   {!it.vote && !locked && !ended && <Button size="sm" variant="ghost" className="self-start" onClick={() => ctx.patchItem(it.id, { vote: { ...defaultVote('board', it), status: 'open', openedAt: nowIso() } })}>Add a board vote from the floor</Button>}
-                  {on && i < items.length - 1 && <Button size="sm" className="self-start" onClick={() => goTo(items[i + 1].id)}>Next item</Button>}
+                  {on && (i < items.length - 1 || canSlow) && (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      {i < items.length - 1 ? <Button size="sm" onClick={() => goTo(items[i + 1].id)}>Next item</Button> : <span />}
+                      {canSlow && <Button size="sm" variant="ghost" className="ml-auto" onClick={() => slow(it)}>This is getting heated</Button>}
+                    </div>
+                  )}
+                  {canSlow && !whySeen && <Why className="text-right">One tap. Nothing is announced to the room. Only your screen changes. <button type="button" onClick={dismissWhy} className="min-h-[44px] font-semibold text-ux2-teal hover:underline">Got it</button></Why>}
                 </div>
               </article>
             );
@@ -277,7 +310,7 @@ export default function StepRun({ ctx }: { ctx: MeetingCtx }) {
             </div>
           )}
         </section>
-        <Attendance ctx={ctx} locked={locked} />
+        {anySlowed ? <div className="lg:col-span-2"><Attendance ctx={ctx} locked={locked} /></div> : <Attendance ctx={ctx} locked={locked} />}
       </div>
     </div>
   );
