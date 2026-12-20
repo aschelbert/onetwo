@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { supabase, isBackendEnabled, getActiveTenantId, logDbError } from '@/lib/supabase';
 import { generateLocalId } from '@/lib/generateId';
 import type {
-  BoardStatus, Decision, DecisionLine, MediationIssue, MediationParty, PartyResponse, PartyView, Ranking,
+  BoardStatus, Checkin, Decision, DecisionLine, MediationIssue, MediationParty, PartyResponse, PartyView, Ranking,
   ResponseKind, Submission, SubmitRanking,
 } from '@/types/mediation';
 import type { Dispute } from '@/types/disputes';
@@ -15,6 +15,8 @@ import { theTitle, type LeadMember } from '@/ux2/boardroom/disputes/leads';
 import { rowToDispute, useDisputesStore } from './useDisputesStore';
 import { useIssuesStore } from './useIssuesStore';
 import { useLetterStore } from './useLetterStore';
+import { useBuildingStore } from './useBuildingStore';
+import { partyViewFrom } from '@/lib/mediation/partyView';
 
 /** The mediator has this many days after both answers are due. */
 export const DECIDE_DAYS = 3;
@@ -53,6 +55,8 @@ export interface MediatorRoom {
   decisions: Decision[];
   lines: DecisionLine[];
   responses: PartyResponse[];
+  /** A month on: whether it is holding, from each owner. */
+  checkins?: Checkin[];
 }
 
 interface MediationState {
@@ -98,6 +102,10 @@ interface MediationState {
   draftNote: (disputeId: string, partyId: string, kind: 'reminder' | 'question' | 'kept', actorName: string) => void;
 
   // Owner
+  /** The signed-in owner's own mediations. On the demo building, the ones for the units given. */
+  loadMine: (demoUnits?: string[]) => Promise<PartyView[]>;
+  /** A month on: is it holding? Goes to the mediator alone. */
+  checkin: (disputeId: string, holding: boolean, note?: string) => Promise<boolean>;
   loadPartyView: (disputeId: string) => Promise<PartyView | null>;
   submit: (disputeId: string, input: { rankings: SubmitRanking[]; words: string; goodOutcome: string; keepWordsPrivate: boolean; ownIssue?: string | null }) => Promise<boolean>;
   respond: (disputeId: string, decisionId: string, response: ResponseKind, lineId?: string | null, reason?: string) => Promise<boolean>;
@@ -135,9 +143,11 @@ export function toPartyView(v: Row): PartyView {
     dispute: {
       id: v.dispute.id, title: v.dispute.title, step: v.dispute.step, status: v.dispute.status,
       submitBy: v.dispute.submit_by ?? null, decideBy: v.dispute.decide_by ?? null, checkinOn: v.dispute.checkin_on ?? null,
+      closedAt: v.dispute.closed_at ?? null,
     },
     mediatorName: v.mediator_name ?? '',
     partyId: v.party_id,
+    yourUnit: v.your_unit ?? null,
     otherUnit: v.other_unit ?? null,
     issues: (v.issues ?? []).map((i: Row) => ({ id: i.id, label: i.label, sortOrder: i.sort_order ?? 0, own: !!i.own })),
     submission: v.submission ? {
@@ -149,7 +159,7 @@ export function toPartyView(v: Row): PartyView {
     otherSubmittedAt: v.other_submitted_at ?? null,
     decision: d ? {
       id: d.id, version: d.version, status: d.status, releasedAt: d.released_at ?? null, reasonNote: d.reason_note ?? '',
-      lines: (d.lines ?? []).map((l: Row) => ({ id: l.id, body: l.body, asks: l.asks, dueOn: l.due_on ?? null })),
+      lines: (d.lines ?? []).map((l: Row) => ({ id: l.id, body: l.body, asks: l.asks, dueOn: l.due_on ?? null, revised: !!l.revised })),
       commonGround: d.common_ground ?? null,
       otherRankings: d.other_rankings ? d.other_rankings.map((r: Row) => ({ issueId: r.issue_id, label: r.label, rank: Number(r.rank) })) : null,
       otherWords: d.other_words ?? null,
@@ -159,6 +169,7 @@ export function toPartyView(v: Row): PartyView {
       } : null,
       otherResponse: d.other_response ? { response: d.other_response.response, createdAt: d.other_response.created_at } : null,
     } : null,
+    checkin: { due: !!v.checkin?.due, answeredAt: v.checkin?.answered_at ?? null, holding: v.checkin?.holding ?? null },
   };
 }
 
@@ -226,6 +237,21 @@ export const useMediationStore = create<MediationState>()((set, get) => {
   };
 
   const disputeOf = (disputeId: string) => useDisputesStore.getState().disputes.find(d => d.id === disputeId);
+
+  /** The demo building's version of mediation_view_for: one owner's view, with everything of the other's left out. */
+  const localView = (disputeId: string, partyId: string): PartyView | null => {
+    const room = get().rooms[disputeId];
+    const d = disputeOf(disputeId);
+    if (!room || !d) return null;
+    const mediator = useBuildingStore.getState().board.find(b => b.id === d.leadUserId)?.name ?? 'A board member';
+    return partyViewFrom(room, d, partyId, mediator, today());
+  };
+  const refreshLocalView = (disputeId: string, partyId: string): boolean => {
+    const view = localView(disputeId, partyId);
+    if (!view) return refuse(NOT_OPEN);
+    set(s => ({ partyViews: { ...s.partyViews, [disputeId]: view }, error: null }));
+    return true;
+  };
 
   /** A letter to one owner. `status: 'sent'` logs it as sent; the Outbox does not email a single unit. */
   const letterTo = (d: Pick<Dispute, 'caseId'>, p: Pick<MediationParty, 'displayName' | 'unitNumber'>, o: { template: string; subject: string; body: string; status: 'draft' | 'sent'; by: string }) => {
@@ -332,6 +358,8 @@ export const useMediationStore = create<MediationState>()((set, get) => {
         from('mediation_decision_lines').order('sort_order'),
         from('mediation_responses').order('created_at'),
       ]);
+      // Read on its own: a building that has not had the owners' update yet has no such table, and the rest still loads.
+      const checkins = await from('mediation_checkins').order('created_at');
       const failed = [parties, issues, submissions, decisions, lines, responses].find(r => r.error);
       if (failed) { fail('load', failed.error); return null; }
       const room: MediatorRoom = {
@@ -341,6 +369,7 @@ export const useMediationStore = create<MediationState>()((set, get) => {
         decisions: (decisions.data ?? []).map(toDecision),
         lines: (lines.data ?? []).map(toLine),
         responses: (responses.data ?? []).map(toResponse),
+        checkins: checkins.error ? [] : (checkins.data ?? []).map((r: Row) => ({ partyId: r.party_id, holding: !!r.holding, note: r.note ?? '', createdAt: r.created_at })),
       };
       set(s => ({ rooms: { ...s.rooms, [disputeId]: room }, error: null }));
       return room;
@@ -629,8 +658,32 @@ export const useMediationStore = create<MediationState>()((set, get) => {
       letterTo(d, p, { template: NOTICE_TEMPLATE, status: 'draft', by: actorName, ...words });
     },
 
+    loadMine: async (demoUnits = []) => {
+      if (!supabase) {
+        const mine = new Set(demoUnits.map(u => u.trim().toLowerCase()).filter(Boolean));
+        const views: PartyView[] = [];
+        for (const [disputeId, room] of Object.entries(get().rooms)) {
+          const me = room.parties.find(p => !!p.unitNumber && mine.has(p.unitNumber.trim().toLowerCase()));
+          const view = me ? localView(disputeId, me.id) : null;
+          if (view) views.push(view);
+        }
+        set({ partyViews: Object.fromEntries(views.map(v => [v.dispute.id, v])), error: null });
+        return views;
+      }
+      const { data, error } = await supabase.rpc('mediation_mine');
+      if (error) { fail('mine', error); return []; }
+      const views = (Array.isArray(data) ? data : []).map(v => toPartyView(v as Row));
+      set({ partyViews: Object.fromEntries(views.map(v => [v.dispute.id, v])), error: null });
+      return views;
+    },
+
     loadPartyView: async (disputeId) => {
-      if (!supabase) return null;
+      if (!supabase) {
+        const partyId = get().partyViews[disputeId]?.partyId;
+        const view = partyId ? localView(disputeId, partyId) : null;
+        if (view) set(s => ({ partyViews: { ...s.partyViews, [disputeId]: view } }));
+        return view;
+      }
       const { data, error } = await supabase.rpc('mediation_party_view', { p_dispute_id: disputeId });
       if (error || !data) { fail('view', error); return null; }
       acceptPartyView(disputeId, data);
@@ -638,7 +691,32 @@ export const useMediationStore = create<MediationState>()((set, get) => {
     },
 
     submit: async (disputeId, input) => {
-      if (!supabase) { set({ error: NO_BACKEND }); return false; }
+      if (!supabase) {
+        const partyId = get().partyViews[disputeId]?.partyId;
+        const room = get().rooms[disputeId];
+        if (!partyId || !room) { set({ error: NO_BACKEND }); return false; }
+        if (disputeOf(disputeId)?.status !== 'open') return refuse('This mediation is closed.');
+        if (room.decisions.some(d => d.status !== 'draft')) return refuse('A decision has been released, so submissions are closed.');
+        // This owner's own added issue: kept, renamed or removed.
+        const label = input.ownIssue?.trim() || null;
+        const had = room.issues.find(i => i.addedByPartyId === partyId);
+        const own: MediationIssue | null = label ? { id: had?.id ?? generateLocalId('med-'), disputeId, label, addedByPartyId: partyId, sortOrder: 1000 } : null;
+        const issues = [...room.issues.filter(i => i.addedByPartyId !== partyId), ...(own ? [own] : [])];
+        const mine = issues.filter(i => !i.addedByPartyId || i.addedByPartyId === partyId);
+        const rankings = input.rankings.map(r => ({ issueId: r.issueId === 'own' ? own?.id ?? '' : r.issueId, rank: r.rank })).sort((x, y) => x.rank - y.rank);
+        if (rankings.length !== mine.length || new Set(rankings.map(r => r.issueId)).size !== mine.length
+          || rankings.some((r, i) => r.rank !== i + 1) || rankings.some(r => !mine.some(i => i.id === r.issueId))) {
+          return refuse(`Rank every issue once, from 1 (matters most) to ${mine.length}.`);
+        }
+        const row: Submission = {
+          id: room.submissions.find(x => x.partyId === partyId)?.id ?? generateLocalId('med-'), disputeId, partyId, rankings,
+          words: input.words, goodOutcome: input.goodOutcome, keepWordsPrivate: input.keepWordsPrivate, submittedAt: new Date().toISOString(), enteredBy: null,
+        };
+        patchRoom(disputeId, r => ({ ...r, issues, submissions: [...r.submissions.filter(x => x.partyId !== partyId), row] }));
+        const after = get().rooms[disputeId];
+        if (after.parties.every(p => after.submissions.some(x => x.partyId === p.id && x.submittedAt)) && disputeOf(disputeId)?.step === 'hear') patchDispute(disputeId, { step: 'trade' });
+        return refreshLocalView(disputeId, partyId);
+      }
       const { data, error } = await supabase.rpc('mediation_submit', {
         p_dispute_id: disputeId,
         p_rankings: input.rankings.map(r => ({ issue_id: r.issueId, rank: r.rank })),
@@ -652,11 +730,41 @@ export const useMediationStore = create<MediationState>()((set, get) => {
     },
 
     respond: async (disputeId, decisionId, response, lineId = null, reason = '') => {
-      if (!supabase) { set({ error: NO_BACKEND }); return false; }
+      if (!supabase) {
+        const partyId = get().partyViews[disputeId]?.partyId;
+        const room = get().rooms[disputeId];
+        if (!partyId || !room) { set({ error: NO_BACKEND }); return false; }
+        const dec = room.decisions.find(d => d.id === decisionId);
+        if (dec?.status !== 'released') return refuse('This is not the current decision.');
+        if (room.responses.some(r => r.decisionId === decisionId && r.partyId === partyId)) return refuse('You have already answered this decision.');
+        if (response === 'reconsider' && !room.lines.some(l => l.id === lineId && l.decisionId === decisionId)) return refuse('Pick the one line you want reconsidered.');
+        if (response === 'reconsider' && !reason.trim()) return refuse('Say why you want that line reconsidered.');
+        const row: PartyResponse = {
+          id: generateLocalId('med-'), decisionId, partyId, response, lineId: response === 'reconsider' ? lineId : null,
+          reason: response === 'reconsider' ? reason.trim() : '', createdAt: new Date().toISOString(), keptAt: null, keptNote: '',
+        };
+        patchRoom(disputeId, r => ({ ...r, responses: [...r.responses, row] }));
+        return refreshLocalView(disputeId, partyId);
+      }
       const { data, error } = await supabase.rpc('mediation_respond', {
         p_decision_id: decisionId, p_response: response, p_line_id: lineId, p_reason: reason,
       });
       if (error || !data) return fail('respond', error);
+      return acceptPartyView(disputeId, data);
+    },
+
+    checkin: async (disputeId, holding, note = '') => {
+      if (!holding && !note.trim()) return refuse('Say what has not held.');
+      if (!supabase) {
+        const view = get().partyViews[disputeId];
+        if (!view || !get().rooms[disputeId]) { set({ error: NO_BACKEND }); return false; }
+        if (!view.checkin?.due) return refuse(view.checkin?.answeredAt ? 'You have already answered.' : 'There is nothing to answer yet.');
+        const row: Checkin = { partyId: view.partyId, holding, note: holding ? '' : note.trim(), createdAt: new Date().toISOString() };
+        patchRoom(disputeId, r => ({ ...r, checkins: [...(r.checkins ?? []), row] }));
+        return refreshLocalView(disputeId, view.partyId);
+      }
+      const { data, error } = await supabase.rpc('mediation_checkin', { p_dispute_id: disputeId, p_holding: holding, p_note: note.trim() });
+      if (error || !data) return fail('checkin', error);
       return acceptPartyView(disputeId, data);
     },
 

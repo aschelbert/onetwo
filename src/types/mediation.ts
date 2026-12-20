@@ -114,6 +114,8 @@ export interface PartyViewLine {
   /** From the reader's side. */
   asks: 'you' | 'them' | 'both';
   dueOn: string | null;
+  /** On a revision: this is the line that changed. */
+  revised?: boolean;
 }
 
 export interface PartyViewDecision {
@@ -144,10 +146,13 @@ export interface PartyView {
     submitBy: string | null;
     decideBy: string | null;
     checkinOn: string | null;
+    closedAt?: string | null;
   };
   /** The one other person who can read what this party wrote. */
   mediatorName: string;
   partyId: string;
+  /** The reader's own unit. */
+  yourUnit?: string | null;
   otherUnit: string | null;
   /** The shared list, then this party's own added issue if they added one. */
   issues: { id: string; label: string; sortOrder: number; own: boolean }[];
@@ -164,6 +169,16 @@ export interface PartyView {
   otherSubmitted: boolean;
   otherSubmittedAt: string | null;
   decision: PartyViewDecision | null;
+  /** A month after it closed as resolved. Only the reader's own answer. */
+  checkin?: { due: boolean; answeredAt: string | null; holding: boolean | null };
+}
+
+/** An owner's answer, a month on, to whether it is holding. The mediator alone reads these. */
+export interface Checkin {
+  partyId: string;
+  holding: boolean;
+  note: string;
+  createdAt: string;
 }
 
 /** What a board member who is not the mediator may know. */

@@ -194,6 +194,17 @@ export default function MediationFrame({ snap, dispute: d, me, onBack, onOpenCas
                 revising={reviseLineId} onRevise={id => { setReviseLineId(id); toDecision(); }} onKeep={(r, note) => { void keep(r, note); }}
               />
             )}
+            {stage === 'closed' && (room.checkins ?? []).length > 0 && (
+              <Card tone="white" aria-label="A month on">
+                <SectionLabel>A month on · only you see this</SectionLabel>
+                <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-sm text-ux2-ink">
+                  {(room.checkins ?? []).map(k => {
+                    const p = parties.find(x => x.id === k.partyId);
+                    return <li key={k.partyId} data-checkin={k.partyId}>{p ? partyFirstName(p) : 'An owner'}: {k.holding ? 'it is working.' : `not really. ${k.note}`}</li>;
+                  })}
+                </ul>
+              </Card>
+            )}
             {next.kind === 'ready_to_close' && room && (
               <CloseCard parties={parties} lines={lines} record={closeRecord(room.decisions, responses, parties)} busy={busy} error={store.error} onClose={() => { void closeResolved(); }} />
             )}
