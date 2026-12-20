@@ -9,14 +9,19 @@ on:
     paths:
       - supabase/migrations/**
       - supabase/functions/**
+      - scripts/ci/supabase-sync.mjs
+      - .github/workflows/deploy-supabase.yml
   workflow_dispatch:
     inputs:
       functions:
-        description: 'Edge functions to deploy: "none", "all", or names separated by spaces. Pending migrations are always applied.'
-        default: none
+        description: 'Edge functions to deploy: "changed" (those that differ from the last full deploy), "all", or names separated by spaces. Pending migrations are always applied.'
+        default: changed
 
 permissions:
   contents: read
+  # Each successful run is recorded as a GitHub deployment, so the next run
+  # knows where the project stands and the release gate can see it.
+  deployments: write
 
 # One deploy per project at a time, in the order the pushes arrived.
 concurrency:
@@ -33,7 +38,8 @@ jobs:
       LABEL: ${{ github.ref_name == 'production' && 'production' || 'staging' }}
       PROJECT: ${{ github.ref_name == 'production' && (vars.SUPABASE_PRODUCTION_REF || 'eaalfhrrytnmtzqjruxg') || (vars.SUPABASE_STAGING_REF || 'eoruhcvukthgmjljmrfz') }}
       WANTED: ${{ github.event_name == 'push' && 'changed' || inputs.functions }}
-      BASE: ${{ github.event.before }}
+      RECORD: supabase-${{ github.ref_name == 'production' && 'production' || 'staging' }}
+      GH_TOKEN: ${{ github.token }}
 
     steps:
       - uses: actions/checkout@v4
@@ -44,16 +50,38 @@ jobs:
         with:
           node-version: 22
 
+      # Edge functions are deployed when they differ from the last commit this
+      # project fully received. A run that failed part-way leaves that commit
+      # where it was, so the next run picks up what it missed.
+      - name: Find the last commit deployed here
+        id: last
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          base=$(bash scripts/ci/last-supabase-deploy.sh "$RECORD")
+          if [ -z "$base" ] && [ "$LABEL" = "staging" ]; then
+            # Nothing recorded yet: everything not yet released is new to staging.
+            base=$(git rev-parse origin/production)
+          fi
+          if [ -z "$base" ]; then base="$BEFORE"; fi
+          echo "Comparing against $base"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+
       - name: Apply pending migrations
         id: sync
-        run: |
-          if [ "$WANTED" = "none" ]; then WANTED=changed; BASE=; fi
-          node scripts/ci/supabase-sync.mjs apply --project "$PROJECT" --label "$LABEL" --base "$BASE" --functions "$WANTED"
+        env:
+          BASE: ${{ steps.last.outputs.base }}
+        run: >
+          node scripts/ci/supabase-sync.mjs apply
+          --project "$PROJECT" --label "$LABEL" --base "$BASE" --functions "$WANTED"
 
-      - uses: supabase/setup-cli@v1
+      # From npm rather than supabase/setup-cli: that action looks the release
+      # up on GitHub without signing in, and fails when the runner is rate limited.
+      - name: Install the Supabase CLI
         if: steps.sync.outputs.functions != ''
-        with:
-          version: latest
+        run: |
+          npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/supabase-cli" supabase
+          echo "$RUNNER_TEMP/supabase-cli/node_modules/.bin" >> "$GITHUB_PATH"
 
       - name: Deploy edge functions
         if: steps.sync.outputs.functions != ''
@@ -64,10 +92,19 @@ jobs:
           for fn in $FUNCTIONS; do
             echo "::group::$fn"
             # --yes: the CLI asks before it deploys, and a run has nobody to answer, so without it nothing is deployed.
-            supabase functions deploy "$fn" --project-ref "$PROJECT" --yes || failed="$failed $fn"
+            supabase functions deploy "$fn" --remote="$PROJECT" --yes || failed="$failed $fn"
             echo "::endgroup::"
           done
           if [ -n "$failed" ]; then
             echo "::error::Not deployed to $LABEL:$failed. Fix the cause, then run this workflow by hand on this branch with those names."
             exit 1
           fi
+
+      - name: Record that this commit is fully deployed
+        run: |
+          id=$(gh api "repos/$GITHUB_REPOSITORY/deployments" --input - --jq .id <<JSON
+          {"ref": "$GITHUB_SHA", "environment": "$RECORD", "auto_merge": false, "required_contexts": [],
+           "description": "Migrations and edge functions on the $LABEL Supabase project"}
+          JSON
+          )
+          gh api "repos/$GITHUB_REPOSITORY/deployments/$id/statuses" -f state=success --silent

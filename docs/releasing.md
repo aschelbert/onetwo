@@ -55,8 +55,11 @@ failed migration is rolled back; nothing after it is tried.
   migration), then release again.
 - To retry without a code change, run **Deploy Supabase** by hand (Actions →
   Deploy Supabase → Run workflow) on `main` for staging or on `production` for
-  production. It applies whatever is pending. Edge functions are only deployed
-  by hand if you name them, or say `all`.
+  production. It applies whatever is pending and deploys every edge function
+  that changed since the last run that fully succeeded there, so a failed run
+  is caught up by the next one. Name functions, or say `all`, to deploy others.
+- The release gate will not pass while edge functions on `main` are newer than
+  the last successful Deploy Supabase run on staging.
 
 ## Something is wrong in production
 
