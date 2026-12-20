@@ -20,10 +20,11 @@
  *
  * Deep links: `/boardroom?tab=open|inbox|runbooks|outbox|tasks|intercom`,
  * `/boardroom?tab=runbooks&runbook=<id>` opens one runbook's details,
- * `/boardroom?view=case:<id>`, `/boardroom?view=new&cat=<catId>&sit=<sitId>`.
+ * `/boardroom?view=case:<id>`, `/boardroom?view=new&cat=<catId>&sit=<sitId>`,
+ * `/boardroom?view=dispute:<id>` (the board only, where disputes are on).
  * `/issues?view=case:<id>` (Home's links) resolves here too.
  */
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Navigate, useSearchParams } from 'react-router-dom';
 import { useTenantContext } from '@/components/TenantProvider';
 import { useTaskTrackingStore } from '@/store/useTaskTrackingStore';
@@ -46,6 +47,10 @@ import InboxTab from './tabs/InboxTab';
 import RunbooksTab from './tabs/RunbooksTab';
 import OutboxTab from './tabs/OutboxTab';
 import CaseFrame from './tabs/CaseFrame';
+import DisputeFrame from './disputes/DisputeFrame';
+import { disputeRows } from './disputes/rows';
+import { useLeadRoster } from './disputes/useLeadRoster';
+import { useDisputesStore } from '@/store/useDisputesStore';
 
 export type BoardRoomTab = 'open' | 'inbox' | 'register' | 'runbooks' | 'outbox' | 'tasks' | 'intercom';
 const TAB_IDS: BoardRoomTab[] = ['open', 'inbox', 'register', 'runbooks', 'outbox', 'tasks', 'intercom'];
@@ -67,7 +72,8 @@ export function resolveBoardRoomTab(raw: string | null, caseTab: string | null, 
 export default function BoardRoomModule() {
   const [params, setParams] = useSearchParams();
   const view = params.get('view');
-  const pmSeat = useTenantContext().pmSeat;
+  const tenant = useTenantContext();
+  const pmSeat = tenant.pmSeat;
   const tab = resolveBoardRoomTab(params.get('tab'), params.get('caseTab'), pmSeat);
   const snap = useBoardRoomSnapshot();
   const [composeLetter, setComposeLetter] = useState(false);
@@ -96,6 +102,17 @@ export default function BoardRoomModule() {
       return p;
     }, { replace: true });
   };
+  // Disputes: a track beside an action, for the board only, in buildings that have it on.
+  const disputesOn = tenant.features?.disputes === true && snap.viewer.isBoard;
+  const tenantId = tenant.id;
+  useEffect(() => { if (disputesOn && tenantId) void useDisputesStore.getState().loadFromDb(tenantId); }, [disputesOn, tenantId]);
+  const allDisputes = useDisputesStore(s => s.disputes);
+  const disputeParties = useDisputesStore(s => s.parties);
+  const disputeEvents = useDisputesStore(s => s.events);
+  const { roster } = useLeadRoster(snap.viewer);
+  const openDisputes = useMemo(() => (disputesOn ? disputeRows(allDisputes, disputeParties, snap.cases, snap.today, disputeEvents) : []), [disputesOn, allDisputes, disputeParties, disputeEvents, snap.cases, snap.today]);
+  const openDispute = (id: string) => setParams(prev => { const p = new URLSearchParams(prev); p.set('view', `dispute:${id}`); p.delete('record'); p.delete('start'); return p; }, { replace: true });
+
   const openCase = (id: string) => setParams(prev => { const p = new URLSearchParams(prev); p.set('view', `case:${id}`); p.delete('record'); p.delete('start'); return p; }, { replace: true });
   const newCase = (prefill?: { catId: string; sitId: string }) => setParams(prev => {
     const p = new URLSearchParams(prev);
@@ -115,6 +132,12 @@ export default function BoardRoomModule() {
   const actionRecordId = view?.startsWith('case:') && params.get('record') !== '1' ? recordIdOf(snap.cases.find(c => c.id === view.slice(5))) : null;
   if (view && actionRecordId) {
     return <RecordAction recordId={actionRecordId} caseId={view.slice(5)} onBack={() => go('open')} onOpenRecord={() => setParams(prev => { const p = new URLSearchParams(prev); p.set('record', '1'); return p; }, { replace: true })} />;
+  }
+
+  if (view?.startsWith('dispute:')) {
+    // Owners, and buildings without disputes, never get this page: the link falls back to Board Room.
+    if (!disputesOn) return <Navigate to="/boardroom" replace />;
+    return <DisputeFrame snap={snap} disputeId={view.slice(8)} onBack={() => go('open')} onOpenCase={openCase} />;
   }
 
   if (view && (view === 'new' || view.startsWith('case:'))) {
@@ -158,7 +181,7 @@ export default function BoardRoomModule() {
         />
 
         {starting && <StartAction initialKind={params.get('start') ?? undefined} key={params.get('start') ?? 'pick'} onOpenCase={id => { setStartOpen(false); openCase(id); }} onClose={() => setStarting(false)} />}
-        {tab === 'open' && <OpenTab snap={snap} onOpenCase={openCase} />}
+        {tab === 'open' && <OpenTab snap={snap} onOpenCase={openCase} disputes={disputesOn ? { rows: openDisputes, onOpen: openDispute, leadName: r => roster.find(m => m.id === r.leadUserId)?.name ?? r.leadRole ?? 'No lead yet' } : undefined} />}
         {tab === 'inbox' && <InboxTab snap={snap} onOpenCase={openCase} />}
         {tab === 'register' && <RegisterTab section={params.get('section') ?? undefined} onSection={s => setParams(prev => { const p = new URLSearchParams(prev); p.set('section', s); return p; }, { replace: true })} onOpenCase={openCase} />}
         {tab === 'runbooks' && <RunbooksTab snap={snap} onOpenCase={openCase} onNewCase={newCase} />}

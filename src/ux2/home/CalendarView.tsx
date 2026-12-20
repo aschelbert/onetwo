@@ -21,6 +21,7 @@ import { useViewer } from '../runbook/adapters';
 import type { RunbookCard } from '../runbook/model';
 import { buildAgenda, filterAgenda, groupAgenda, FILTERS, KIND_META, type AgendaFilter, type AgendaItem, type AgendaMonth } from './agenda';
 import { monthLabel } from './calendar';
+import { useMyDisputeDeadlines } from '../boardroom/disputes/useMyDisputeDeadlines';
 
 const GAP = 12;
 
@@ -101,6 +102,7 @@ export default function CalendarView({ cards, today, forOwner, months = 6 }: { c
   const lateFeeAmount = useFinancialStore(s => s.lateFeeAmount);
   const insurance = useBuildingStore(s => s.insurance);
   const maintenance = useBuildingStore(s => s.maintenanceSchedules);
+  const disputes = useMyDisputeDeadlines();
   const [filter, setFilter] = useState<AgendaFilter>('all');
   const [i, setI] = useState(0);
   const track = useRef<HTMLDivElement>(null);
@@ -110,7 +112,8 @@ export default function CalendarView({ cards, today, forOwner, months = 6 }: { c
     today, months, viewer: { id: viewer.id, name: viewer.name, role: viewer.role, linkedUnits: viewer.linkedUnits },
     meetings, elections, filings, cards, reservations, units, insurance, maintenance, hoaDueDay,
     lateFee: { enabled: lateFeeEnabled, graceDays: lateFeeGraceDays, amount: lateFeeAmount },
-  }), [today, months, viewer, meetings, elections, filings, cards, reservations, units, insurance, maintenance, hoaDueDay, lateFeeEnabled, lateFeeGraceDays, lateFeeAmount]);
+    disputes,
+  }), [disputes, today, months, viewer, meetings, elections, filings, cards, reservations, units, insurance, maintenance, hoaDueDay, lateFeeEnabled, lateFeeGraceDays, lateFeeAmount]);
   const shown = useMemo(() => filterAgenda(items, filter, forOwner), [items, filter, forOwner]);
   const mineCount = useMemo(() => filterAgenda(items, 'mine', forOwner).length, [items, forOwner]);
   const groups = useMemo(() => groupAgenda(shown, today, months), [shown, today, months]);

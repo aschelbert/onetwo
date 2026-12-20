@@ -7,7 +7,12 @@ import { ConflictCheckPanel } from '@/features/issues/components/workflow/Confli
 import { AddBidModal } from '@/features/issues/components/CaseModals';
 import { BoardVoteDisplay } from '@/features/issues/components/CaseComponents';
 import { useIssuesStore } from '@/store/useIssuesStore';
-import { Button, Card, Chip, Inner, SectionLabel } from '../../components';
+import { useDisputesStore } from '@/store/useDisputesStore';
+import { useNavigate } from 'react-router-dom';
+import { useTenantContext } from '@/components/TenantProvider';
+import { Button, Card, Chip, Inner, LinkButton, SectionLabel } from '../../components';
+import FlagDisputeForm from '../disputes/FlagDisputeForm';
+import { recentHardTalk, stepNumber, TEMPERATURE_LABEL, type FlagOrigin } from '../disputes/defaults';
 import { dayLabel } from '../../home/calendar';
 import { caseRows, type BoardRoomSnapshot, situationLabel } from '../metrics';
 
@@ -26,6 +31,13 @@ export default function CaseFrame({ snap, view, prefill, onBack, onOpenCase }: {
   const steps = c?.steps ?? [];
   const decisionSteps = steps.map((s, i) => ({ s, i })).filter(({ s }) => !s.done && (s.isSpendingDecision || s.requiresBids || s.requiresConflictCheck));
   const sitName = c ? situationLabel(snap, c) : null;
+  // Disputes: nothing shows on an action until someone asks for it, and only for the board of a building with the feature on.
+  const navigate = useNavigate();
+  const disputesOn = useTenantContext().features?.disputes === true && snap.viewer.isBoard;
+  const dispute = useDisputesStore(s => (disputesOn && c ? s.disputes.find(d => d.caseId === c.id && d.status === 'open') : undefined));
+  const [flagging, setFlagging] = useState<{ origin: FlagOrigin | null } | null>(null);
+  const canFlag = disputesOn && !!c && c.status !== 'closed' && !dispute;
+  const hardTalk = canFlag && c ? recentHardTalk(c, snap.today) : null;
 
   return (
     <div data-page="ux2-boardroom-case" className="flex flex-col gap-5">
@@ -44,11 +56,25 @@ export default function CaseFrame({ snap, view, prefill, onBack, onOpenCase }: {
             <div className="flex flex-wrap items-center gap-2">
               <Chip tone={c.priority === 'urgent' ? 'red' : c.priority === 'high' ? 'amber' : 'ghost'}>{c.priority[0].toUpperCase() + c.priority.slice(1)} priority</Chip>
               <Chip tone={c.status === 'closed' ? 'sage' : c.status === 'on-hold' ? 'amber' : 'navy'}>{c.status === 'on-hold' ? 'On hold' : c.status === 'closed' ? 'Closed' : `Step ${row.stepIndex} of ${row.stepTotal}`}</Chip>
+              {canFlag && <Button size="sm" variant={flagging ? 'primary' : 'ghost'} aria-expanded={flagging ? 'true' : 'false'} onClick={() => setFlagging(f => (f ? null : { origin: null }))}>Flag a dispute</Button>}
               {row.overdue && <Chip tone="red">Overdue</Chip>}
             </div>
           </div>
         )}
+        {hardTalk && !flagging && (
+          <p className="m-0 text-sm text-ux2-muted">Logged a hard conversation? <button type="button" onClick={() => setFlagging({ origin: hardTalk.origin })} className="font-semibold text-ux2-teal hover:underline">Flag a dispute</button></p>
+        )}
+        {c && dispute && (
+          <Inner data-dispute-strip className="flex flex-wrap items-center justify-between gap-2 text-sm text-ux2-ink">
+            <span>A dispute is open on this action: {dispute.title}. Step {stepNumber(dispute.step)} of 5, {TEMPERATURE_LABEL[dispute.temperature]}.</span>
+            <LinkButton size="sm" to={`/boardroom?view=dispute:${dispute.id}`}>Open the dispute</LinkButton>
+          </Inner>
+        )}
       </header>
+
+      {c && canFlag && flagging && (
+        <FlagDisputeForm snap={snap} c={c} origin={flagging.origin} onClose={() => setFlagging(null)} onOpened={id => { setFlagging(null); navigate(`/boardroom?view=dispute:${id}`); }} />
+      )}
 
       <div className="ux2-legacy"><IssuesPage embedded prefill={prefill} /></div>
 
