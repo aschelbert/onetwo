@@ -40,8 +40,12 @@ export interface AgendaItem {
 
 export interface AgendaViewer { id: string; name: string; role: Role; linkedUnits: string[] }
 
-/** An open dispute the viewer leads: its next step and the day that step is due. */
-export interface AgendaDispute { id: string; title: string; next: string; due: string }
+/**
+ * Something a dispute asks of the viewer, with its day: the next step of one
+ * they lead, a promise they own, an agreement to sign, a check-in.
+ * `key` tells several items on one dispute apart.
+ */
+export interface AgendaDispute { id: string; title: string; next: string; due: string; key?: string }
 
 export interface AgendaSources {
   today: string;
@@ -162,7 +166,7 @@ export function buildAgenda(src: AgendaSources): AgendaItem[] {
     const date = d.due.slice(0, 10) < from ? from : d.due.slice(0, 10);
     if (owner || !inRange(date)) continue;
     out.push({
-      id: `dispute:${d.id}`, date, title: `Dispute: ${d.next}`, detail: d.title,
+      id: `dispute:${d.id}${d.key ? `:${d.key}` : ''}`, date, title: `Dispute: ${d.next}`, detail: d.title,
       kind: 'deadline', audience: 'board', mine: true, path: `/boardroom?view=dispute:${d.id}`, action: 'Open',
     });
   }

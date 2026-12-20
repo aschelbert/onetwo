@@ -228,8 +228,8 @@ describe('The dispute view', () => {
     fireEvent.change(within(form).getByLabelText(/What is the board's position, in a sentence\?/), { target: { value: 'The fee applies to every unit.' } });
     fireEvent.click(within(form).getByRole('button', { name: "Save the board's side" }));
     await waitFor(() => expect(useDisputesStore.getState().disputes[0].step).toBe('confirm'));
-    expect(next().textContent).toContain('Next comes sending Dana what you heard, to confirm. That arrives in the next release.');
-    expect(within(next()).queryByRole('button')).toBeNull();
+    expect(next().textContent).toContain('Send Dana what you heard, to confirm.');
+    expect(within(next()).getByRole('button', { name: 'Write the summary' })).toBeTruthy();
     expect(screen.getByText('Step 3 of 5')).toBeTruthy();
     expect(useDisputesStore.getState().events.map(e => e.kind)).toEqual(['step', 'talk', 'temperature', 'talk', 'step']);
   });

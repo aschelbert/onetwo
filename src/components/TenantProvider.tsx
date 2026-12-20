@@ -246,6 +246,7 @@ export default function TenantProvider({ children }: { children: React.ReactNode
           reserveStudyTools: feat.reserve_study_tools,
           // Common Ground. Off unless the building's row says otherwise.
           disputes: feat.disputes === true,
+          disputesOwner: feat.disputes_owner === true,
           // Mediation between two owners (The Table). Off unless the building's row says otherwise.
           mediation: feat.mediation === true,
         } : {},
@@ -421,6 +422,7 @@ export default function TenantProvider({ children }: { children: React.ReactNode
             reserveStudyTools: feat.reserve_study_tools,
             // Common Ground. Off unless the building's row says otherwise.
             disputes: feat.disputes === true,
+            disputesOwner: feat.disputes_owner === true,
             // Mediation between two owners (The Table). Off unless the building's row says otherwise.
             mediation: feat.mediation === true,
           } : {},

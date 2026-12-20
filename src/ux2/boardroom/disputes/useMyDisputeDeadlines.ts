@@ -3,11 +3,12 @@ import { useTenantContext } from '@/components/TenantProvider';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useDisputesStore } from '@/store/useDisputesStore';
 import type { AgendaDispute } from '../../home/agenda';
-import { nextMove, stepDue } from './defaults';
+import { useFinancialStore } from '@/store/useFinancialStore';
+import { disputeAsks } from './rows';
 import { useLeadRoster } from './useLeadRoster';
 
 /**
- * The open disputes the viewer leads, as dated items for the calendar. Empty
+ * What the disputes ask of the viewer, as dated items for the calendar. Empty
  * for owners and for buildings without disputes. Loads the disputes when the
  * calendar is the first thing a board member opens.
  */
@@ -18,16 +19,12 @@ export function useMyDisputeDeadlines(): AgendaDispute[] {
   const on = tenant?.features?.disputes === true && role !== 'RESIDENT';
   const tenantId = tenant?.id;
   useEffect(() => { if (on && tenantId) void useDisputesStore.getState().loadFromDb(tenantId); }, [on, tenantId]);
-  const disputes = useDisputesStore(s => s.disputes);
-  const parties = useDisputesStore(s => s.parties);
-  const events = useDisputesStore(s => s.events);
+  const store = useDisputesStore();
+  const invoices = useFinancialStore(s => s.unitInvoices);
   const viewer = useMemo(() => ({ id: user.id, email: user.email, name: user.name }), [user.id, user.email, user.name]);
   const { me } = useLeadRoster(viewer);
   return useMemo(() => {
     if (!on || !me) return [];
-    return disputes.filter(d => d.status === 'open' && d.leadUserId === me.id).flatMap(d => {
-      const due = stepDue(d, events);
-      return due ? [{ id: d.id, title: d.title, next: nextMove(d, parties).short, due }] : [];
-    });
-  }, [on, me, disputes, parties, events]);
+    return disputeAsks(me, { disputes: store.disputes, parties: store.parties, events: store.events, terms: store.terms, plans: store.plans, agreements: store.agreements, signatures: store.signatures, invoices }, new Date().toISOString().slice(0, 10));
+  }, [on, me, store.disputes, store.parties, store.events, store.terms, store.plans, store.agreements, store.signatures, invoices]);
 }

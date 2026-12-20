@@ -102,7 +102,7 @@ describe('nextMove', () => {
     expect(nextMove({ ...d, step: 'cool_down' }, [party('owner'), party('board')]).sentence).toBe('Send Dana the cooling-off note.');
     expect(nextMove({ ...d, step: 'hear' }, [party('owner'), party('board')]).sentence).toBe("Hear Dana's side.");
     expect(nextMove({ ...d, step: 'hear' }, [party('owner', 'I never got the notice'), party('board')]).sentence).toBe("Write down the board's side.");
-    expect(nextMove({ ...d, step: 'confirm' }, [party('owner', 'x'), party('board', 'y')]).sentence).toBe('Next comes sending Dana what you heard, to confirm. That arrives in the next release.');
+    expect(nextMove({ ...d, step: 'confirm' }, [party('owner', 'x'), party('board', 'y')]).sentence).toBe('Send Dana what you heard, to confirm.');
   });
   it('numbers the steps one to five', () => {
     expect(stepNumber('cool_down')).toBe(1);

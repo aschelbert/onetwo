@@ -45,7 +45,13 @@ export interface Dispute {
   groundRules: string[];
   openedAt: string;
   closedAt: string | null;
+  /** The day both sides are asked whether the agreement is holding. */
+  checkinOn?: string | null;
+  checkin?: DisputeCheckin;
 }
+
+export interface CheckinAnswer { holding: boolean; note: string; at: string }
+export interface DisputeCheckin { owner?: CheckinAnswer; board?: CheckinAnswer }
 
 export interface DisputeParty {
   id: string;
@@ -81,6 +87,74 @@ export interface DisputeTerm {
   dueOn: string | null;
   status: DisputeTermStatus;
   sortOrder: number;
+  /** What kind of promise an agreed term is. 'held' marks a line carried over from "Not up for trade". */
+  termType?: DisputeTermType;
+  data?: DisputeTermData;
+  doneAt?: string | null;
+  proofRef?: string | null;
+}
+
+export type DisputeTermType = 'held' | 'payment_plan' | 'fee_waiver' | 'document_share' | 'notice_practice' | 'cure_date' | 'other';
+
+/** The details a term type needs. Everything is optional because most terms need none. */
+export interface DisputeTermData {
+  /** The "Room to move" term this promise was built from. */
+  from?: string;
+  /** 'signing' when the promise is kept the day everyone signs. */
+  when?: 'signing' | 'date' | 'meeting';
+  /** payment_plan */
+  total?: number; months?: number; amount?: number; first_due?: string; invoice_id?: string | null;
+  /** fee_waiver */
+  unit?: string; fee_index?: number;
+  /** notice_practice: bring it to the next board meeting, and the meeting it was added to. */
+  bring?: boolean; meeting_id?: string | null;
+}
+
+/** One line of an agreement, exactly as shown and signed. */
+export interface AgreementLine { text: string; who: string; when: string; held: boolean }
+export type AgreementStatus = 'draft' | 'sent' | 'signed' | 'void';
+
+export interface DisputeAgreement {
+  id: string;
+  disputeId: string;
+  version: number;
+  status: AgreementStatus;
+  body: AgreementLine[];
+  bodyHash: string;
+  boardSignaturesRequired: number;
+  /** tenant_users.id of the board members asked to sign. */
+  boardSigners: string[];
+  sentAt: string | null;
+  signedAt: string | null;
+  filedRef: string | null;
+  createdBy: string | null;
+}
+
+export interface DisputeSignature {
+  id: string;
+  agreementId: string;
+  disputeId: string;
+  signerKind: 'owner' | 'board';
+  partyId: string | null;
+  tenantUserId: string | null;
+  typedName: string;
+  bodyHash: string;
+  onPaper: boolean;
+  signedAt: string;
+}
+
+export interface PaymentPlan {
+  id: string;
+  unitNumber: string;
+  disputeId: string | null;
+  invoiceId: string | null;
+  total: number;
+  months: number;
+  amount: number;
+  startsOn: string;
+  endsOn: string;
+  status: 'active' | 'completed' | 'defaulted' | 'cancelled';
+  createdAt: string;
 }
 
 export type DisputeEventKind =
