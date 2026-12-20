@@ -88,7 +88,12 @@ describe('stepDue', () => {
     expect(stepDue({ ...d, step: 'hear' })).toBe('2026-12-13');
   });
   it('gives two days after the second side was written down to confirm', () => {
-    const events = [event({ id: 'a', kind: 'talk', createdAt: '2026-12-12T10:00:00Z' }), event({ id: 'b', kind: 'talk', createdAt: '2026-12-14T10:00:00Z' }), event({ id: 'c', disputeId: 'other', kind: 'talk', createdAt: '2026-12-20T10:00:00Z' })];
+    const events = [
+      event({ id: 'a', kind: 'talk', body: 'Heard Dana Reyes.', createdAt: '2026-12-12T10:00:00Z' }), event({ id: 'b', kind: 'talk', body: 'Heard the board.', createdAt: '2026-12-14T10:00:00Z' }),
+      event({ id: 'c', disputeId: 'other', kind: 'talk', body: 'Heard the board.', createdAt: '2026-12-20T10:00:00Z' }),
+      // A coached talk afterwards does not restart the clock.
+      event({ id: 'e', kind: 'talk', body: 'Talked with Dana on a call.', createdAt: '2026-12-15T10:00:00Z' }),
+    ];
     expect(stepDue({ ...d, step: 'confirm' }, events)).toBe('2026-12-16');
   });
   it('sets no date for the later steps', () => {

@@ -202,7 +202,8 @@ export function stepDue(dispute: Pick<Dispute, 'id' | 'step' | 'openedAt'>, even
   if (dispute.step === 'hear') return addDays(opened, 3);
   if (dispute.step === 'confirm') {
     const mine = events.filter(e => e.disputeId === dispute.id);
-    const heard = mine.filter(e => e.kind === 'talk').map(e => e.createdAt).sort().pop()
+    // Only the two write-downs count; a coached talk later on does not restart the clock.
+    const heard = mine.filter(e => e.kind === 'talk' && e.body.startsWith('Heard ')).map(e => e.createdAt).sort().pop()
       ?? mine.filter(e => e.kind === 'step' && stepEventTarget(e) === 'confirm').map(e => e.createdAt).sort().pop();
     return addDays(day(heard ?? dispute.openedAt), 2);
   }

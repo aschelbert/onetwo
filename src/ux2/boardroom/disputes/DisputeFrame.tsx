@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useTenantContext } from '@/components/TenantProvider';
 import { isBackendEnabled } from '@/lib/supabase';
 import { canEnterStep } from '@/lib/disputes/gates';
@@ -35,6 +36,11 @@ import StallCard from './parts/StallCard';
 import OwnerSeesCard from './parts/OwnerSeesCard';
 import ChangeLeadForm from './parts/ChangeLeadForm';
 import CoachSlot from './parts/CoachSlot';
+import { useCoachStore } from '@/store/useCoachStore';
+import { channelOf, slotValues, type TalkChannel } from './coach/context';
+import { SAFETY_NOTE, talkSentence, type PlayResult } from './coach/talk';
+import StartTalk from './coach/StartTalk';
+import TalkMode from './coach/TalkMode';
 
 const unitKey = (u?: string | null) => (u ?? '').trim().toLowerCase();
 const MEDIATION_OFFER = 'We have not managed to state your concern in a way that feels right to you. Would you be open to a neutral mediator from outside the building?';
@@ -64,6 +70,9 @@ export default function DisputeFrame({ snap, disputeId, onBack, onOpenCase }: { 
   const [tradeOpen, setTradeOpen] = useState(false);
   const [signing, setSigning] = useState(false);
   const [sentNote, setSentNote] = useState<string | null>(null);
+  const [params, setParams] = useSearchParams();
+  const [talkChannel, setTalkChannel] = useState<TalkChannel | null>(null);
+  const coachPlays = useCoachStore(s => s.plays);
   const tenant = useTenantContext();
   const members = useAuthStore(s => s.buildingMembers);
   const units = useFinancialStore(s => s.units);
@@ -76,6 +85,10 @@ export default function DisputeFrame({ snap, disputeId, onBack, onOpenCase }: { 
   useEffect(() => {
     if (agreement && allSigned) void useDisputesStore.getState().completeAgreement(agreement.id, actorOf);
   }, [agreement?.id, allSigned]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A refresh in talk mode still needs the library.
+  const talkParam = params.get('talk') === '1';
+  useEffect(() => { if (talkParam) void useCoachStore.getState().loadPlays(); }, [talkParam]);
 
   if (!d) {
     return (
@@ -128,6 +141,27 @@ export default function DisputeFrame({ snap, disputeId, onBack, onOpenCase }: { 
   const mailto = unitRow?.email ? (subject: string, body: string) => `mailto:${unitRow.email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}` : null;
   const lastNotice = letters.find(l => l.templateName === 'Dispute notice' && l.unitNumber === unit);
 
+  const slots = slotValues(d, c, owner, lead, { unitCount, invoices, events });
+  const channel = talkChannel ?? channelOf(d.origin);
+  /** Talk mode is a state of this page, kept in the address so a phone refresh stays in it. */
+  const talking = params.get('talk') === '1' && open && drives;
+  const startTalk = (ch: TalkChannel) => { setTalkChannel(ch); void useCoachStore.getState().loadPlays(); setParams(prev => { const p = new URLSearchParams(prev); p.set('talk', '1'); return p; }); };
+  const endTalk = () => setParams(prev => { const p = new URLSearchParams(prev); p.delete('talk'); return p; }, { replace: true });
+  const saveTalk = async (end: Temperature, note: string, results: PlayResult[]) => {
+    const before = d.temperature;
+    if (end !== before) await store.setTemperature(d.id, end, actor);
+    await store.addEvent(d.id, { kind: 'talk', body: talkSentence(channel, first, note), tempBefore: before, tempAfter: end, createdBy: actor });
+    for (const r of results) {
+      await store.addEvent(d.id, { kind: 'play_used', playId: r.playId, moment: r.moment, tempBefore: r.tempBefore, tempAfter: r.tempAfter, createdBy: actor });
+      await useCoachStore.getState().recordResult(r.playId, r.cooled);
+    }
+  };
+  const endForSafety = async () => {
+    endTalk();
+    if (d.temperature !== 'hostile') await store.setTemperature(d.id, 'hostile', actor);
+    await store.addEvent(d.id, { kind: 'note', body: SAFETY_NOTE, createdBy: actor });
+  };
+
   const openTrade = async () => {
     if (d.step !== 'trade') { const gate = await store.setStep(d.id, 'trade', actor); if (!gate.ok) return; }
     setTradeOpen(true);
@@ -172,6 +206,20 @@ export default function DisputeFrame({ snap, disputeId, onBack, onOpenCase }: { 
       ? [{ label: 'Reopen at trading terms', onSelect: () => { void store.reopenAtTrade(d.id, actor); } }]
       : [{ label: 'Reopen', onSelect: () => { void store.reopenDispute(d.id, actor); } }]),
   ];
+
+  if (talking) {
+    return (
+      <div data-page="ux2-boardroom-dispute" className="flex flex-col gap-5">
+        <TalkMode
+          dispute={d} plays={coachPlays} values={slots} ownerFirst={first} unit={unit} channel={channel}
+          onTemperature={t => { void store.setTemperature(d.id, t, actor); }} onBack={endTalk}
+          onSave={(end, note, results) => { void saveTalk(end, note, results); }} onSafetyEnd={() => { void endForSafety(); }}
+          onAddPlay={input => { void useCoachStore.getState().addOwnPlay(input); }}
+          onHear={d.step === 'hear' && owner ? () => { endTalk(); openSide(owner); } : undefined}
+        />
+      </div>
+    );
+  }
 
   return (
     <div data-page="ux2-boardroom-dispute" className="flex flex-col gap-5">
@@ -266,6 +314,7 @@ export default function DisputeFrame({ snap, disputeId, onBack, onOpenCase }: { 
             )}
             {move.kind === 'build' && tradeGate.ok && !tradeOpen && <Button variant="ghost" size="sm" className="self-start" onClick={() => { void openTrade(); }}>Build the agreement</Button>}
             {move.kind === 'await_signatures' && sigState && <p className="m-0 text-sm">{sigState.owner ? `${first} has signed.` : `${first} has not signed yet.`} {sigState.board.length} of {agreement?.boardSignaturesRequired} board members have signed.</p>}
+            {(d.step === 'hear' || d.step === 'confirm' || d.step === 'trade') && <StartTalk initial={channel} onStart={startTalk} onDark />}
             {sentNote && !sigState?.owner && (
               <p role="status" className="m-0 text-sm">
                 {sentNote}{' '}
@@ -321,7 +370,7 @@ export default function DisputeFrame({ snap, disputeId, onBack, onOpenCase }: { 
           <TimelineCard className="order-8" dispute={d} events={events} comms={c?.comms ?? []} onAddNote={text => { void store.addEvent(d.id, { kind: 'note', body: text, createdBy: actor }); }} />
         </div>
         <div className="contents lg:flex lg:flex-col lg:gap-5">
-          <CoachSlot />
+          {open && <CoachSlot className="-order-1" dispute={d} values={slots} ownerFirst={first} canTalk={drives} onStartTalk={startTalk} onSafetyEnd={() => { void endForSafety(); }} />}
           <GroundRulesCard className="order-5" rules={d.groundRules} onSave={rules => { void store.saveGroundRules(d.id, rules); }} />
           <StallCard className="order-6" offer={offerMediator} drafted={offerDrafted} onDraft={draftOffer} />
           <OwnerSeesCard className="order-7" line={ownerLine} inApp={inApp} />
