@@ -75,10 +75,13 @@ jobs:
           node scripts/ci/supabase-sync.mjs apply
           --project "$PROJECT" --label "$LABEL" --base "$BASE" --functions "$WANTED"
 
-      - uses: supabase/setup-cli@v1
+      # From npm rather than supabase/setup-cli: that action looks the release
+      # up on GitHub without signing in, and fails when the runner is rate limited.
+      - name: Install the Supabase CLI
         if: steps.sync.outputs.functions != ''
-        with:
-          version: latest
+        run: |
+          npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/supabase-cli" supabase
+          echo "$RUNNER_TEMP/supabase-cli/node_modules/.bin" >> "$GITHUB_PATH"
 
       - name: Deploy edge functions
         if: steps.sync.outputs.functions != ''
@@ -89,7 +92,7 @@ jobs:
           for fn in $FUNCTIONS; do
             echo "::group::$fn"
             # --yes: the CLI asks before it deploys, and a run has nobody to answer, so without it nothing is deployed.
-            supabase functions deploy "$fn" --project-ref "$PROJECT" --yes || failed="$failed $fn"
+            supabase functions deploy "$fn" --remote="$PROJECT" --yes || failed="$failed $fn"
             echo "::endgroup::"
           done
           if [ -n "$failed" ]; then
