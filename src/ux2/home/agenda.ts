@@ -40,6 +40,9 @@ export interface AgendaItem {
 
 export interface AgendaViewer { id: string; name: string; role: Role; linkedUnits: string[] }
 
+/** An open dispute the viewer leads: its next step and the day that step is due. */
+export interface AgendaDispute { id: string; title: string; next: string; due: string }
+
 export interface AgendaSources {
   today: string;
   /** How many months ahead to include, counting this one. */
@@ -56,6 +59,8 @@ export interface AgendaSources {
   maintenance: MaintenanceSchedule[];
   hoaDueDay: number;
   lateFee: { enabled: boolean; graceDays: number; amount: number };
+  /** Open disputes the viewer leads. Only the lead is handed these, so nobody else sees them here. */
+  disputes?: AgendaDispute[];
 }
 
 export const KIND_META: Record<AgendaKind, { label: string; tone: ChipTone }> = {
@@ -149,6 +154,16 @@ export function buildAgenda(src: AgendaSources): AgendaItem[] {
       id: `card:${c.id}`, date: c.due.slice(0, 10), title: c.title, detail: c.why ?? '',
       kind: 'deadline', audience: forOwners ? 'all' : 'board', mine: !!c.assigneeId && c.assigneeId === src.viewer.id,
       path: c.action.path, action: c.action.label,
+    });
+  }
+
+  for (const d of src.disputes ?? []) {
+    // A step already past due stays on today until it is done.
+    const date = d.due.slice(0, 10) < from ? from : d.due.slice(0, 10);
+    if (owner || !inRange(date)) continue;
+    out.push({
+      id: `dispute:${d.id}`, date, title: `Dispute: ${d.next}`, detail: d.title,
+      kind: 'deadline', audience: 'board', mine: true, path: `/boardroom?view=dispute:${d.id}`, action: 'Open',
     });
   }
 
