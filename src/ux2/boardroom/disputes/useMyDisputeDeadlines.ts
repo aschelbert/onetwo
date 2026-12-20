@@ -5,6 +5,7 @@ import { useDisputesStore } from '@/store/useDisputesStore';
 import type { AgendaDispute } from '../../home/agenda';
 import { nextMove, stepDue } from './defaults';
 import { useLeadRoster } from './useLeadRoster';
+import { mediatorDeadline } from '../mediation/stage';
 
 /**
  * The open disputes the viewer leads, as dated items for the calendar. Empty
@@ -26,6 +27,11 @@ export function useMyDisputeDeadlines(): AgendaDispute[] {
   return useMemo(() => {
     if (!on || !me) return [];
     return disputes.filter(d => d.status === 'open' && d.leadUserId === me.id).flatMap(d => {
+      if (d.track === 'mediation') {
+        // The mediator's own next step, from the dispute row alone.
+        const step = mediatorDeadline(d);
+        return step ? [{ id: d.id, title: d.title, next: step.next, due: step.due, label: 'Mediation' }] : [];
+      }
       const due = stepDue(d, events);
       return due ? [{ id: d.id, title: d.title, next: nextMove(d, parties).short, due }] : [];
     });

@@ -45,6 +45,15 @@ export interface Dispute {
   groundRules: string[];
   openedAt: string;
   closedAt: string | null;
+  // A mediation between two owners only (track 'mediation'):
+  /** Both owners answer by this date. */
+  submitBy?: string | null;
+  /** The mediator's decision is expected by this date. */
+  decideBy?: string | null;
+  /** When the mediator said both invitations went out. */
+  invitedAt?: string | null;
+  /** Thirty days after it closes as resolved. */
+  checkinOn?: string | null;
 }
 
 export interface DisputeParty {

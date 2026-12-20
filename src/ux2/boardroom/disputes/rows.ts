@@ -5,6 +5,7 @@ import type { CaseTrackerCase } from '@/types/issues';
 import type { Dispute, DisputeEvent, DisputeParty } from '@/types/disputes';
 import { daysBetween } from '../../runbook/model';
 import { nextMove, stepDue, stepNumber, STEP_NAME, TEMPERATURE_LABEL } from './defaults';
+import { STAGE_FOR_BOARD, STAGE_NEXT, stageDue, stageOf } from '../mediation/stage';
 
 export interface DisputeRow {
   d: Dispute;
@@ -30,6 +31,15 @@ export function disputeRows(disputes: Dispute[], parties: DisputeParty[], cases:
     .filter(d => d.status === 'open')
     .map(d => {
       const c = cases.find(x => x.id === d.caseId);
+      if (d.track === 'mediation') {
+        // A sealed mediation: the stage and a date, read from the dispute row alone. Never who has answered, never what.
+        const stage = stageOf(d);
+        const due = stageDue(d);
+        return {
+          d, c, title: d.title, note: d.caseId ?? '', where: STAGE_FOR_BOARD[stage], temperature: 'Sealed mediation', next: STAGE_NEXT[stage],
+          leadUserId: d.leadUserId, leadRole: d.leadRole, due, overdue: !!due && daysBetween(today, due) < 0, priority: 'Medium' as const,
+        };
+      }
       const due = stepDue(d, events);
       const unit = d.unitNumber || c?.unit || '';
       return {

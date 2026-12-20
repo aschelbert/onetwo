@@ -23,7 +23,7 @@ import type {
 type Row = Record<string, unknown>;
 const str = (v: unknown) => (v as string | null) ?? null;
 
-function rowToDispute(r: Row): Dispute {
+export function rowToDispute(r: Row): Dispute {
   const unknowns = Array.isArray(r.unknowns) ? (r.unknowns as Row[]) : [];
   return {
     id: r.id as string,
@@ -51,6 +51,10 @@ function rowToDispute(r: Row): Dispute {
     groundRules: Array.isArray(r.ground_rules) ? (r.ground_rules as string[]) : [],
     openedAt: r.opened_at as string,
     closedAt: str(r.closed_at),
+    submitBy: str(r.submit_by),
+    decideBy: str(r.decide_by),
+    invitedAt: str(r.invited_at),
+    checkinOn: str(r.checkin_on),
   };
 }
 

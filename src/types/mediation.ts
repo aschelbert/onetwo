@@ -42,6 +42,8 @@ export interface Submission {
   /** Ticked by default. Their words are shared only when this is off and the mediator turns sharing on. */
   keepWordsPrivate: boolean;
   submittedAt: string | null;
+  /** tenant_users.id of the mediator, when they entered these answers for the owner. */
+  enteredBy?: string | null;
 }
 
 export type DecisionStatus = 'draft' | 'released' | 'superseded' | 'final';
@@ -86,6 +88,10 @@ export interface PartyResponse {
   lineId: string | null;
   reason: string;
   createdAt: string;
+  /** Set when the mediator answered a reconsider with "kept as written". That is their final word on it. */
+  keptAt?: string | null;
+  /** The mediator's note to that owner. Sealed with the response. */
+  keptNote?: string;
 }
 
 export type GapKind = 'easy_trade' | 'needs_call' | 'low_for_both' | 'close';
@@ -123,7 +129,7 @@ export interface PartyViewDecision {
   otherRankings: { issueId: string; label: string; rank: number }[] | null;
   /** Absent unless the mediator shares words and the other party did not keep theirs private. */
   otherWords: string | null;
-  yourResponse: { response: ResponseKind; lineId: string | null; reason: string; createdAt: string } | null;
+  yourResponse: { response: ResponseKind; lineId: string | null; reason: string; createdAt: string; keptAt?: string | null; keptNote?: string | null } | null;
   /** Absent until the reader has answered. Never carries the other side's reason. */
   otherResponse: { response: ResponseKind; createdAt: string } | null;
 }

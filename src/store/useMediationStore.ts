@@ -1,12 +1,49 @@
 import { create } from 'zustand';
-import { supabase, logDbError } from '@/lib/supabase';
+import { supabase, isBackendEnabled, getActiveTenantId, logDbError } from '@/lib/supabase';
+import { generateLocalId } from '@/lib/generateId';
 import type {
-  BoardStatus, Decision, DecisionLine, MediationIssue, MediationParty, PartyResponse, PartyView,
+  BoardStatus, Decision, DecisionLine, MediationIssue, MediationParty, PartyResponse, PartyView, Ranking,
   ResponseKind, Submission, SubmitRanking,
 } from '@/types/mediation';
-import type { DraftDecision } from '@/lib/mediation/draftDecision';
-import { nextVersion, type LineEdit } from '@/lib/mediation/responses';
-import { extendSubmitBy } from '@/lib/mediation/deadlines';
+import type { Dispute } from '@/types/disputes';
+import type { CaseTrackerCase } from '@/types/issues';
+import { releaseBlockers, type DraftDecision } from '@/lib/mediation/draftDecision';
+import { nextVersion, responseState, type LineEdit } from '@/lib/mediation/responses';
+import { addDays, defaultSubmitBy, extendSubmitBy, checkinOn, WITHDRAWN_NOTE } from '@/lib/mediation/deadlines';
+import { HOLD_REASON, firstName } from '@/ux2/boardroom/disputes/defaults';
+import { theTitle, type LeadMember } from '@/ux2/boardroom/disputes/leads';
+import { rowToDispute, useDisputesStore } from './useDisputesStore';
+import { useIssuesStore } from './useIssuesStore';
+import { useLetterStore } from './useLetterStore';
+
+/** The mediator has this many days after both answers are due. */
+export const DECIDE_DAYS = 3;
+/** Outbox drafts this store writes carry these names, so the mediation view can tell when the invitations have gone. */
+export const INVITE_TEMPLATE = 'Mediation invitation';
+export const NOTICE_TEMPLATE = 'Mediation notice';
+
+/** One of the two owners, as the opening form knows them. */
+export interface OwnerPick { unitNumber: string; name: string; /** tenant_users.id; needed on a live building. */ tenantUserId: string | null }
+
+export interface OpenMediationInput {
+  c: CaseTrackerCase;
+  a: OwnerPick;
+  b: OwnerPick;
+  issues: string[];
+  mediator: LeadMember;
+  disputeType: string;
+  /** tenant_users.id of the board member opening it. */
+  openedBy: string | null;
+  openerName: string;
+  today: string;
+}
+
+export const mediationTitle = (a: string, b: string, actionTitle: string) => `Between Unit ${a} and Unit ${b}: ${actionTitle}`;
+
+/** The invitation. The same words to both, apart from the name. No one is told the other's name or unit. */
+export function invitationBody(o: { ownerName: string; actionTitle: string; mediatorName: string; submitBy: string; dateLabel: string }): string {
+  return `${firstName(o.ownerName)}, the board would like to help you and a neighbor sort out ${o.actionTitle} without fines or a hearing. You will each answer the same three questions, on your own, under My Unit. Only ${firstName(o.mediatorName)}, who is acting as mediator, will read what you write. Your neighbor will not see it. Please answer by ${o.dateLabel}.`;
+}
 
 /** Everything the mediator sees for one mediation. Only the mediator's session gets rows back. */
 export interface MediatorRoom {
@@ -30,23 +67,35 @@ interface MediationState {
 
   // Board
   open: (input: { title: string; leadUserId: string; partyUserIds: [string, string]; issues: string[]; submitBy?: string }) => Promise<string | null>;
+  /** Everything the opening form sets in motion: the mediation, the hold on the action, the note and the two invitation drafts. */
+  openMediation: (input: OpenMediationInput) => Promise<string | null>;
   loadBoardStatus: (disputeId: string) => Promise<BoardStatus | null>;
 
   // Mediator
   loadRoom: (disputeId: string) => Promise<MediatorRoom | null>;
+  /** Both invitations have gone out. */
+  markInvited: (disputeId: string) => Promise<boolean>;
+  /** The mediator enters one owner's answers for them. */
+  enterSubmission: (disputeId: string, partyId: string, input: { rankings: Ranking[]; words: string; goodOutcome: string; keepWordsPrivate: boolean }, enteredBy: string | null) => Promise<boolean>;
   /** Saves the template draft as the next version. Returns the decision id. */
   saveDraft: (disputeId: string, draft: DraftDecision, createdBy: string | null) => Promise<string | null>;
   updateDecision: (decisionId: string, patch: Partial<Pick<Decision, 'reasonNote' | 'commonGround' | 'shareCommonGround' | 'shareRankings' | 'shareWords'>>) => Promise<boolean>;
   /** Adds a line to a draft, or changes one that is there. */
   saveLine: (line: Omit<DecisionLine, 'id'> & { id?: string }) => Promise<boolean>;
   removeLine: (lineId: string) => Promise<boolean>;
-  /** Both owners receive it at the same moment. */
-  release: (decisionId: string) => Promise<boolean>;
+  /** Both owners receive it at the same moment. With `sentBy`, each is also told, in the same words, that it is ready. */
+  release: (decisionId: string, sentBy?: string) => Promise<boolean>;
   /** Issues the decision again as the next version with one line edited. */
-  revise: (decisionId: string, edit: LineEdit) => Promise<boolean>;
+  revise: (decisionId: string, edit: LineEdit, sentBy?: string) => Promise<boolean>;
+  /** The mediator's final word on a line an owner asked to have reconsidered. The note is sealed with the request. */
+  keepAsWritten: (disputeId: string, responseId: string, note: string) => Promise<boolean>;
   close: (disputeId: string, outcome?: 'resolved' | 'withdrawn' | 'escalated') => Promise<boolean>;
+  /** Closes it and tidies the action: off hold when the hold is this mediation's, one plain note, and a neutral draft to both when there was no decision. */
+  finish: (disputeId: string, outcome: 'resolved' | 'withdrawn', actorName: string) => Promise<boolean>;
   /** Five more days for a side that has not submitted. */
   extendDeadline: (disputeId: string, submitBy: string, today: string) => Promise<boolean>;
+  /** An Outbox draft to one owner alone. The wording is the app's; nothing either owner wrote goes in. */
+  draftNote: (disputeId: string, partyId: string, kind: 'reminder' | 'question' | 'kept', actorName: string) => void;
 
   // Owner
   loadPartyView: (disputeId: string) => Promise<PartyView | null>;
@@ -63,7 +112,7 @@ const toIssue = (r: Row): MediationIssue => ({ id: r.id, disputeId: r.dispute_id
 const toRankings = (v: unknown) => (Array.isArray(v) ? v : []).map((x: Row) => ({ issueId: x.issue_id as string, rank: Number(x.rank) }));
 const toSubmission = (r: Row): Submission => ({
   id: r.id, disputeId: r.dispute_id, partyId: r.party_id, rankings: toRankings(r.rankings), words: r.words ?? '',
-  goodOutcome: r.good_outcome ?? '', keepWordsPrivate: r.keep_words_private !== false, submittedAt: r.submitted_at ?? null,
+  goodOutcome: r.good_outcome ?? '', keepWordsPrivate: r.keep_words_private !== false, submittedAt: r.submitted_at ?? null, enteredBy: r.entered_by ?? null,
 });
 const toDecision = (r: Row): Decision => ({
   id: r.id, disputeId: r.dispute_id, version: r.version, status: r.status, reasonNote: r.reason_note ?? '',
@@ -76,6 +125,7 @@ const toLine = (r: Row): DecisionLine => ({
 });
 const toResponse = (r: Row): PartyResponse => ({
   id: r.id, decisionId: r.decision_id, partyId: r.party_id, response: r.response, lineId: r.line_id ?? null, reason: r.reason ?? '', createdAt: r.created_at,
+  keptAt: r.kept_at ?? null, keptNote: r.kept_note ?? '',
 });
 
 /** mediation_party_view's reply, in the app's casing. */
@@ -103,7 +153,10 @@ export function toPartyView(v: Row): PartyView {
       commonGround: d.common_ground ?? null,
       otherRankings: d.other_rankings ? d.other_rankings.map((r: Row) => ({ issueId: r.issue_id, label: r.label, rank: Number(r.rank) })) : null,
       otherWords: d.other_words ?? null,
-      yourResponse: d.your_response ? { response: d.your_response.response, lineId: d.your_response.line_id ?? null, reason: d.your_response.reason ?? '', createdAt: d.your_response.created_at } : null,
+      yourResponse: d.your_response ? {
+        response: d.your_response.response, lineId: d.your_response.line_id ?? null, reason: d.your_response.reason ?? '', createdAt: d.your_response.created_at,
+        keptAt: d.your_response.kept_at ?? null, keptNote: d.your_response.kept_note ?? null,
+      } : null,
       otherResponse: d.other_response ? { response: d.other_response.response, createdAt: d.other_response.created_at } : null,
     } : null,
   };
@@ -115,6 +168,28 @@ const lineRow = (l: Omit<DecisionLine, 'id'>, tenantId: string): Row => ({
 });
 
 const NO_BACKEND = 'Mediation needs the building to be online.';
+const NOT_OPEN = 'Open the mediation first.';
+const today = () => new Date().toISOString().slice(0, 10);
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const longDate = (d: string) => { const [, m, day] = d.split('-').map(Number); return `${MONTHS[m - 1]} ${day}`; };
+
+/**
+ * A mediation held in memory only: the demo building, which has no database.
+ * The sealing there is the screen's alone, as with everything else in the demo.
+ */
+const isLocal = (disputeId: string) => !supabase || disputeId.startsWith('dsp-');
+
+const patchDispute = (disputeId: string, patch: Partial<Dispute>) =>
+  useDisputesStore.setState(s => ({ disputes: s.disputes.map(d => (d.id === disputeId ? { ...d, ...patch } : d)) }));
+
+/** Reads the dispute row again after the database moved it on. The row holds no owner's words. */
+async function refreshDispute(disputeId: string) {
+  if (!supabase) return;
+  const { data } = await supabase.from('disputes').select('*').eq('id', disputeId).maybeSingle();
+  if (!data) return;
+  const d = rowToDispute(data);
+  useDisputesStore.setState(s => ({ disputes: s.disputes.some(x => x.id === d.id) ? s.disputes.map(x => (x.id === d.id ? d : x)) : [d, ...s.disputes] }));
+}
 
 /**
  * Mediation between two owners. Nothing here is kept in the browser between
@@ -129,6 +204,8 @@ export const useMediationStore = create<MediationState>()((set, get) => {
     set({ error: error?.message || 'That did not go through. Try again.' });
     return false;
   };
+  /** A refusal the app worked out for itself. Nothing to log. */
+  const refuse = (message: string): false => { set({ error: message }); return false; };
 
   const tenantOf = async (disputeId: string): Promise<string | null> => {
     const { data } = await supabase!.from('disputes').select('tenant_id').eq('id', disputeId).maybeSingle();
@@ -137,10 +214,36 @@ export const useMediationStore = create<MediationState>()((set, get) => {
 
   const roomOfDecision = (decisionId: string) =>
     Object.entries(get().rooms).find(([, room]) => room.decisions.some(d => d.id === decisionId));
+  const roomOfLine = (lineId: string) =>
+    Object.entries(get().rooms).find(([, room]) => room.lines.some(l => l.id === lineId));
+
+  const patchRoom = (disputeId: string, fn: (room: MediatorRoom) => MediatorRoom) =>
+    set(s => (s.rooms[disputeId] ? { rooms: { ...s.rooms, [disputeId]: fn(s.rooms[disputeId]) }, error: null } : { error: null }));
 
   const acceptPartyView = (disputeId: string, data: unknown): true => {
     set(s => ({ partyViews: { ...s.partyViews, [disputeId]: toPartyView(data as Row) }, error: null }));
     return true;
+  };
+
+  const disputeOf = (disputeId: string) => useDisputesStore.getState().disputes.find(d => d.id === disputeId);
+
+  /** A letter to one owner. `status: 'sent'` logs it as sent; the Outbox does not email a single unit. */
+  const letterTo = (d: Pick<Dispute, 'caseId'>, p: Pick<MediationParty, 'displayName' | 'unitNumber'>, o: { template: string; subject: string; body: string; status: 'draft' | 'sent'; by: string }) => {
+    useLetterStore.getState().addLetter({
+      templateId: '', templateName: o.template, recipient: p.displayName || `Unit ${p.unitNumber ?? ''}`.trim(), unitNumber: p.unitNumber ?? '',
+      subject: o.subject, body: o.body, status: o.status, sentDate: o.status === 'sent' ? today() : '', sentVia: 'In-app and email', createdBy: o.by, caseId: d.caseId ?? null,
+    });
+  };
+
+  /** Tells both owners, in the same words and at the same moment, that a decision is waiting. Carries none of it. */
+  const announce = (disputeId: string, sentBy: string) => {
+    const d = disputeOf(disputeId);
+    const room = get().rooms[disputeId];
+    if (!d || !room) return;
+    const what = d.title.replace(/^Between Unit .+? and Unit .+?: /, '');
+    for (const p of room.parties) {
+      letterTo(d, p, { template: NOTICE_TEMPLATE, status: 'sent', by: sentBy, subject: "The mediator's decision is ready", body: `${firstName(p.displayName)}, the mediator's decision on ${what} is ready for you under My Unit.` });
+    }
   };
 
   return {
@@ -159,9 +262,59 @@ export const useMediationStore = create<MediationState>()((set, get) => {
       return data as string;
     },
 
+    openMediation: async ({ c, a, b, issues, mediator, disputeType, openedBy, openerName, today: day }) => {
+      const title = mediationTitle(a.unitNumber, b.unitNumber, c.title);
+      const submitBy = defaultSubmitBy(day);
+      const decideBy = addDays(submitBy, DECIDE_DAYS);
+      let id: string | null = null;
+
+      if (supabase && isBackendEnabled && getActiveTenantId()) {
+        if (!a.tenantUserId || !b.tenantUserId) { refuse('Both owners need an account in the building before a mediation can open.'); return null; }
+        id = await get().open({ title, leadUserId: mediator.id, partyUserIds: [a.tenantUserId, b.tenantUserId], issues, submitBy });
+        if (!id) return null;
+        // The decision date and the kind of matter, then the action it sits beside.
+        const { error } = await supabase.from('disputes').update({ decide_by: decideBy, dispute_type: disputeType }).eq('id', id);
+        if (error) logDbError('mediation open dates:', { code: error.code, message: error.message });
+        const { error: caseError } = await supabase.from('disputes').update({ case_id: c.id }).eq('id', id);
+        if (caseError) logDbError('mediation open action link:', { code: caseError.code, message: caseError.message });
+        await refreshDispute(id);
+      } else {
+        const d = await useDisputesStore.getState().createDispute({
+          title, temperature: 'tense', track: 'mediation', caseId: c.id, disputeType, leadUserId: mediator.id,
+          leadRole: mediator.title || mediator.roleKey || null, openedBy,
+          parties: [a, b].map(o => ({ side: 'owner' as const, displayName: o.name || `Unit ${o.unitNumber}`, unitNumber: o.unitNumber, tenantUserId: o.tenantUserId })),
+        });
+        if (!d) { refuse('That could not be opened. Try again.'); return null; }
+        id = d.id;
+        const disputeId = d.id;
+        patchDispute(disputeId, { submitBy, decideBy, invitedAt: null, checkinOn: null });
+        const parties = useDisputesStore.getState().parties.filter(p => p.disputeId === disputeId)
+          .map(p => ({ id: p.id, tenantUserId: p.tenantUserId, unitNumber: p.unitNumber, displayName: p.displayName }));
+        const list: MediationIssue[] = issues.map((label, i) => ({ id: generateLocalId('med-'), disputeId, label, addedByPartyId: null, sortOrder: i + 1 }));
+        set(s => ({ rooms: { ...s.rooms, [disputeId]: { parties, issues: list, submissions: [], decisions: [], lines: [], responses: [] } }, error: null }));
+      }
+
+      // The existing hold. A hold someone else placed is left exactly as it is.
+      const cases = useIssuesStore.getState();
+      if (c.status !== 'on-hold') cases.putOnHold(c.id, HOLD_REASON(id));
+      cases.addComm(c.id, {
+        type: 'note', subject: `Mediation opened between Unit ${a.unitNumber} and Unit ${b.unitNumber}. Mediator: ${theTitle(mediator)}.`,
+        date: day, method: 'note', recipient: 'Board record', sentBy: openerName, notes: '', status: 'logged',
+      });
+
+      // Two invitations, as drafts. The mediator sends them.
+      for (const o of [a, b]) {
+        letterTo({ caseId: c.id }, { displayName: o.name, unitNumber: o.unitNumber }, {
+          template: INVITE_TEMPLATE, status: 'draft', by: openerName, subject: 'A way to sort this out with your neighbor',
+          body: invitationBody({ ownerName: o.name, actionTitle: c.title, mediatorName: mediator.name, submitBy, dateLabel: longDate(submitBy) }),
+        });
+      }
+      return id;
+    },
+
     loadBoardStatus: async (disputeId) => {
-      if (!supabase) return null;
-      const { data, error } = await supabase.rpc('mediation_board_status', { p_dispute_id: disputeId });
+      if (isLocal(disputeId)) return null;
+      const { data, error } = await supabase!.rpc('mediation_board_status', { p_dispute_id: disputeId });
       if (error || !data) { fail('board status', error); return null; }
       const status: BoardStatus = { disputeId, units: data.units ?? [], step: data.step, status: data.status };
       set(s => ({ boardStatus: { ...s.boardStatus, [disputeId]: status } }));
@@ -169,7 +322,7 @@ export const useMediationStore = create<MediationState>()((set, get) => {
     },
 
     loadRoom: async (disputeId) => {
-      if (!supabase) return null;
+      if (isLocal(disputeId)) return get().rooms[disputeId] ?? null;
       const from = (table: string) => supabase!.from(table).select('*').eq('dispute_id', disputeId);
       const [parties, issues, submissions, decisions, lines, responses] = await Promise.all([
         from('dispute_parties').order('created_at'),
@@ -193,18 +346,71 @@ export const useMediationStore = create<MediationState>()((set, get) => {
       return room;
     },
 
+    markInvited: async (disputeId) => {
+      const invitedAt = new Date().toISOString();
+      if (!isLocal(disputeId)) {
+        const { error } = await supabase!.from('disputes').update({ invited_at: invitedAt }).eq('id', disputeId);
+        if (error) return fail('invited', error);
+      }
+      patchDispute(disputeId, { invitedAt });
+      set({ error: null });
+      return true;
+    },
+
+    enterSubmission: async (disputeId, partyId, input, enteredBy) => {
+      if (!isLocal(disputeId)) {
+        const { error } = await supabase!.rpc('mediation_enter_submission', {
+          p_dispute_id: disputeId, p_party_id: partyId, p_rankings: input.rankings.map(r => ({ issue_id: r.issueId, rank: r.rank })),
+          p_words: input.words, p_good_outcome: input.goodOutcome, p_keep_private: input.keepWordsPrivate,
+        });
+        if (error) return fail('enter', error);
+        await Promise.all([get().loadRoom(disputeId), refreshDispute(disputeId)]);
+        return true;
+      }
+      const room = get().rooms[disputeId];
+      if (!room) return refuse(NOT_OPEN);
+      if (room.decisions.some(d => d.status !== 'draft')) return refuse('A decision has been released, so submissions are closed.');
+      const mine = room.issues.filter(i => !i.addedByPartyId || i.addedByPartyId === partyId);
+      const ranks = input.rankings.map(r => r.rank).sort((x, y) => x - y);
+      if (input.rankings.length !== mine.length || new Set(input.rankings.map(r => r.issueId)).size !== mine.length
+        || ranks.some((r, i) => r !== i + 1) || input.rankings.some(r => !mine.some(i => i.id === r.issueId))) {
+        return refuse(`Rank every issue once, from 1 (matters most) to ${mine.length}.`);
+      }
+      const row: Submission = {
+        id: room.submissions.find(x => x.partyId === partyId)?.id ?? generateLocalId('med-'), disputeId, partyId,
+        rankings: [...input.rankings].sort((x, y) => x.rank - y.rank), words: input.words, goodOutcome: input.goodOutcome,
+        keepWordsPrivate: input.keepWordsPrivate, submittedAt: new Date().toISOString(), enteredBy,
+      };
+      patchRoom(disputeId, r => ({ ...r, submissions: [...r.submissions.filter(x => x.partyId !== partyId), row] }));
+      const after = get().rooms[disputeId];
+      if (after.parties.every(p => after.submissions.some(x => x.partyId === p.id && x.submittedAt)) && disputeOf(disputeId)?.step === 'hear') {
+        patchDispute(disputeId, { step: 'trade' });
+      }
+      return true;
+    },
+
     saveDraft: async (disputeId, draft, createdBy) => {
-      if (!supabase) { set({ error: NO_BACKEND }); return null; }
+      const version = Math.max(0, ...(get().rooms[disputeId]?.decisions ?? []).map(d => d.version)) + 1;
+      if (isLocal(disputeId)) {
+        if (!get().rooms[disputeId]) { refuse(NOT_OPEN); return null; }
+        const id = generateLocalId('med-');
+        const decision: Decision = {
+          id, disputeId, version, status: 'draft', reasonNote: '', commonGround: draft.commonGround, shareCommonGround: true,
+          shareRankings: false, shareWords: false, releasedAt: null, createdBy,
+        };
+        const lines: DecisionLine[] = draft.lines.map(l => ({ ...l, id: generateLocalId('med-'), decisionId: id, disputeId, dueOn: null }));
+        patchRoom(disputeId, r => ({ ...r, decisions: [...r.decisions, decision], lines: [...r.lines, ...lines] }));
+        return id;
+      }
       const tenantId = await tenantOf(disputeId);
       if (!tenantId) { fail('draft', { message: 'That mediation could not be found.' }); return null; }
-      const version = Math.max(0, ...(get().rooms[disputeId]?.decisions ?? []).map(d => d.version)) + 1;
-      const { data, error } = await supabase.from('mediation_decisions')
+      const { data, error } = await supabase!.from('mediation_decisions')
         .insert({ tenant_id: tenantId, dispute_id: disputeId, version, common_ground: draft.commonGround, created_by: createdBy })
         .select('id').single();
       if (error || !data) { fail('draft', error); return null; }
       const decisionId = data.id as string;
       if (draft.lines.length > 0) {
-        const { error: lineError } = await supabase.from('mediation_decision_lines')
+        const { error: lineError } = await supabase!.from('mediation_decision_lines')
           .insert(draft.lines.map(l => lineRow({ ...l, decisionId, disputeId, dueOn: null }, tenantId)));
         if (lineError) { fail('draft lines', lineError); return null; }
       }
@@ -213,15 +419,18 @@ export const useMediationStore = create<MediationState>()((set, get) => {
     },
 
     updateDecision: async (decisionId, patch) => {
-      if (!supabase) { set({ error: NO_BACKEND }); return false; }
-      const row: Row = {};
-      if (patch.reasonNote !== undefined) row.reason_note = patch.reasonNote;
-      if (patch.commonGround !== undefined) row.common_ground = patch.commonGround;
-      if (patch.shareCommonGround !== undefined) row.share_common_ground = patch.shareCommonGround;
-      if (patch.shareRankings !== undefined) row.share_rankings = patch.shareRankings;
-      if (patch.shareWords !== undefined) row.share_words = patch.shareWords;
-      const { error } = await supabase.from('mediation_decisions').update(row).eq('id', decisionId);
-      if (error) return fail('decision', error);
+      const found = roomOfDecision(decisionId);
+      if (!found || !isLocal(found[0])) {
+        if (!supabase) { set({ error: NO_BACKEND }); return false; }
+        const row: Row = {};
+        if (patch.reasonNote !== undefined) row.reason_note = patch.reasonNote;
+        if (patch.commonGround !== undefined) row.common_ground = patch.commonGround;
+        if (patch.shareCommonGround !== undefined) row.share_common_ground = patch.shareCommonGround;
+        if (patch.shareRankings !== undefined) row.share_rankings = patch.shareRankings;
+        if (patch.shareWords !== undefined) row.share_words = patch.shareWords;
+        const { error } = await supabase.from('mediation_decisions').update(row).eq('id', decisionId);
+        if (error) return fail('decision', error);
+      }
       set(s => ({
         error: null,
         rooms: Object.fromEntries(Object.entries(s.rooms).map(([id, room]) => [id, {
@@ -232,21 +441,31 @@ export const useMediationStore = create<MediationState>()((set, get) => {
     },
 
     saveLine: async (line) => {
-      if (!supabase) { set({ error: NO_BACKEND }); return false; }
+      if (isLocal(line.disputeId)) {
+        if (!get().rooms[line.disputeId]) return refuse(NOT_OPEN);
+        const { id, ...rest } = line;
+        patchRoom(line.disputeId, r => ({
+          ...r, lines: id ? r.lines.map(l => (l.id === id ? { ...l, ...rest } : l)) : [...r.lines, { ...rest, id: generateLocalId('med-') }],
+        }));
+        return true;
+      }
       const tenantId = await tenantOf(line.disputeId);
       if (!tenantId) return fail('line', { message: 'That mediation could not be found.' });
       const { error } = line.id
-        ? await supabase.from('mediation_decision_lines').update(lineRow(line, tenantId)).eq('id', line.id)
-        : await supabase.from('mediation_decision_lines').insert(lineRow(line, tenantId));
+        ? await supabase!.from('mediation_decision_lines').update(lineRow(line, tenantId)).eq('id', line.id)
+        : await supabase!.from('mediation_decision_lines').insert(lineRow(line, tenantId));
       if (error) return fail('line', error);
       await get().loadRoom(line.disputeId);
       return true;
     },
 
     removeLine: async (lineId) => {
-      if (!supabase) { set({ error: NO_BACKEND }); return false; }
-      const { error } = await supabase.from('mediation_decision_lines').delete().eq('id', lineId);
-      if (error) return fail('line', error);
+      const found = roomOfLine(lineId);
+      if (!found || !isLocal(found[0])) {
+        if (!supabase) { set({ error: NO_BACKEND }); return false; }
+        const { error } = await supabase.from('mediation_decision_lines').delete().eq('id', lineId);
+        if (error) return fail('line', error);
+      }
       set(s => ({
         error: null,
         rooms: Object.fromEntries(Object.entries(s.rooms).map(([id, room]) => [id, { ...room, lines: room.lines.filter(l => l.id !== lineId) }])),
@@ -254,23 +473,48 @@ export const useMediationStore = create<MediationState>()((set, get) => {
       return true;
     },
 
-    release: async (decisionId) => {
+    release: async (decisionId, sentBy) => {
+      const found = roomOfDecision(decisionId);
+      if (found && isLocal(found[0])) {
+        const [disputeId, room] = found;
+        const dec = room.decisions.find(d => d.id === decisionId)!;
+        if (dec.status !== 'draft') return refuse('This decision has already been released.');
+        if (!room.parties.every(p => room.submissions.some(x => x.partyId === p.id && x.submittedAt))) return refuse('A decision needs both submissions.');
+        const blockers = releaseBlockers(dec, room.lines.filter(l => l.decisionId === decisionId));
+        if (blockers.length > 0) return refuse(blockers[0]);
+        const releasedAt = new Date().toISOString();
+        patchRoom(disputeId, r => ({
+          ...r, decisions: r.decisions.map(d => (d.id === decisionId ? { ...d, status: 'released', releasedAt } : d.status === 'released' ? { ...d, status: 'superseded' } : d)),
+        }));
+        patchDispute(disputeId, { step: 'agreement' });
+        if (sentBy) announce(disputeId, sentBy);
+        return true;
+      }
       if (!supabase) { set({ error: NO_BACKEND }); return false; }
       const { error } = await supabase.rpc('mediation_release', { p_decision_id: decisionId });
       if (error) return fail('release', error);
-      const found = roomOfDecision(decisionId);
-      if (found) await get().loadRoom(found[0]);
+      if (found) {
+        await Promise.all([get().loadRoom(found[0]), refreshDispute(found[0])]);
+        if (sentBy) announce(found[0], sentBy);
+      }
       return true;
     },
 
-    revise: async (decisionId, edit) => {
-      if (!supabase) { set({ error: NO_BACKEND }); return false; }
+    revise: async (decisionId, edit, sentBy) => {
       const found = roomOfDecision(decisionId);
       const current = found?.[1].decisions.find(d => d.id === decisionId);
       if (!found || !current) return fail('revise', { message: 'Open the mediation before revising its decision.' });
       const [disputeId, room] = found;
       let next;
       try { next = nextVersion(current, room.lines, edit); } catch (e) { return fail('revise', e as Error); }
+
+      if (isLocal(disputeId)) {
+        patchRoom(disputeId, r => ({
+          ...r, decisions: [...r.decisions.map(d => (d.id === decisionId ? next.superseded : d)), next.decision], lines: [...r.lines, ...next.lines],
+        }));
+        if (sentBy) announce(disputeId, sentBy);
+        return true;
+      }
       const tenantId = await tenantOf(disputeId);
       if (!tenantId) return fail('revise', { message: 'That mediation could not be found.' });
 
@@ -278,34 +522,111 @@ export const useMediationStore = create<MediationState>()((set, get) => {
       // is what supersedes the old version and puts the new one in front of
       // both owners together.
       const d = next.decision;
-      const { error } = await supabase.from('mediation_decisions').insert({
+      const { error } = await supabase!.from('mediation_decisions').insert({
         id: d.id, tenant_id: tenantId, dispute_id: disputeId, version: d.version, reason_note: d.reasonNote, common_ground: d.commonGround,
         share_common_ground: d.shareCommonGround, share_rankings: d.shareRankings, share_words: d.shareWords, created_by: d.createdBy,
       });
       if (error) return fail('revise', error);
-      const { error: lineError } = await supabase.from('mediation_decision_lines')
+      const { error: lineError } = await supabase!.from('mediation_decision_lines')
         .insert(next.lines.map(l => ({ id: l.id, ...lineRow(l, tenantId) })));
       if (lineError) { await get().loadRoom(disputeId); return fail('revise lines', lineError); }
-      const { error: releaseError } = await supabase.rpc('mediation_release', { p_decision_id: d.id });
+      const { error: releaseError } = await supabase!.rpc('mediation_release', { p_decision_id: d.id });
       await get().loadRoom(disputeId);
       if (releaseError) return fail('revise release', releaseError);
+      if (sentBy) announce(disputeId, sentBy);
+      return true;
+    },
+
+    keepAsWritten: async (disputeId, responseId, note) => {
+      const text = note.trim();
+      if (!text) return refuse('Say why the line stays as written.');
+      if (!isLocal(disputeId)) {
+        const { error } = await supabase!.rpc('mediation_keep_as_written', { p_response_id: responseId, p_note: text });
+        if (error) return fail('keep', error);
+        await get().loadRoom(disputeId);
+        return true;
+      }
+      if (!get().rooms[disputeId]) return refuse(NOT_OPEN);
+      const keptAt = new Date().toISOString();
+      patchRoom(disputeId, r => ({ ...r, responses: r.responses.map(x => (x.id === responseId ? { ...x, keptAt, keptNote: text } : x)) }));
       return true;
     },
 
     close: async (disputeId, outcome = 'resolved') => {
-      if (!supabase) { set({ error: NO_BACKEND }); return false; }
-      const { error } = await supabase.rpc('mediation_close', { p_dispute_id: disputeId, p_outcome: outcome });
+      if (isLocal(disputeId)) {
+        const room = get().rooms[disputeId];
+        const d = disputeOf(disputeId);
+        if (!room || !d) return refuse(NOT_OPEN);
+        if (d.status !== 'open') return refuse('This mediation is already closed.');
+        if (outcome === 'resolved') {
+          const dec = room.decisions.find(x => x.status === 'released');
+          if (!dec || responseState(dec, room.responses, room.parties).state !== 'ready_to_close') return refuse('Both owners need to accept the decision first.');
+          patchRoom(disputeId, r => ({ ...r, decisions: r.decisions.map(x => (x.id === dec.id ? { ...x, status: 'final' } : x)) }));
+        }
+        patchDispute(disputeId, { status: outcome, step: 'closed', closedAt: new Date().toISOString(), checkinOn: outcome === 'resolved' ? checkinOn(today()) : null });
+        set({ error: null });
+        return true;
+      }
+      const { error } = await supabase!.rpc('mediation_close', { p_dispute_id: disputeId, p_outcome: outcome });
       if (error) return fail('close', error);
-      await get().loadRoom(disputeId);
+      await Promise.all([get().loadRoom(disputeId), refreshDispute(disputeId)]);
       return true;
     },
 
-    extendDeadline: async (disputeId, submitBy, today) => {
-      if (!supabase) { set({ error: NO_BACKEND }); return false; }
-      const { error } = await supabase.from('disputes').update({ submit_by: extendSubmitBy(submitBy, today) }).eq('id', disputeId);
-      if (error) return fail('extend', error);
+    finish: async (disputeId, outcome, actorName) => {
+      const before = disputeOf(disputeId);
+      const parties = get().rooms[disputeId]?.parties ?? [];
+      if (!(await get().close(disputeId, outcome))) return false;
+      if (!before) return true;
+
+      // Lift the hold only when it is this mediation's own.
+      const cases = useIssuesStore.getState();
+      const c = cases.cases.find(x => x.id === before.caseId);
+      if (c) {
+        if (c.status === 'on-hold' && c.holdReason === HOLD_REASON(disputeId)) cases.resumeCase(c.id);
+        cases.addComm(c.id, {
+          type: 'note', subject: outcome === 'resolved' ? 'Resolved by mediation.' : 'Mediation closed without a decision.',
+          date: today(), method: 'note', recipient: 'Board record', sentBy: actorName, notes: '', status: 'logged',
+        });
+      }
+      if (outcome === 'withdrawn') {
+        for (const p of parties) letterTo(before, p, { template: NOTICE_TEMPLATE, status: 'draft', by: actorName, subject: 'The mediation has been closed', body: WITHDRAWN_NOTE });
+      }
+      return true;
+    },
+
+    extendDeadline: async (disputeId, submitBy, day) => {
+      const next = extendSubmitBy(submitBy, day);
+      const decideBy = addDays(next, DECIDE_DAYS);
+      if (!isLocal(disputeId)) {
+        const { error } = await supabase!.from('disputes').update({ submit_by: next, decide_by: decideBy }).eq('id', disputeId);
+        if (error) return fail('extend', error);
+      }
+      patchDispute(disputeId, { submitBy: next, decideBy });
       set({ error: null });
       return true;
+    },
+
+    draftNote: (disputeId, partyId, kind, actorName) => {
+      const d = disputeOf(disputeId);
+      const p = get().rooms[disputeId]?.parties.find(x => x.id === partyId);
+      if (!d || !p) return;
+      const name = firstName(p.displayName);
+      const words = {
+        reminder: {
+          subject: 'A reminder from the mediator',
+          body: `${name}, your answers to the mediator's three questions are due${d.submitBy ? ` by ${longDate(d.submitBy)}` : ' soon'}. They are under My Unit. Only the mediator reads what you write. Your neighbor will not see it.`,
+        },
+        question: {
+          subject: 'A question from the mediator',
+          body: `${name}, the mediator has a question for you before deciding. [Write your question. Do not quote what your neighbor wrote.] You can reply to the mediator directly. Your neighbor will not see your answer.`,
+        },
+        kept: {
+          subject: 'The mediator has answered your request',
+          body: `${name}, the mediator looked again at the line you asked about. Their answer is waiting for you under My Unit.`,
+        },
+      }[kind];
+      letterTo(d, p, { template: NOTICE_TEMPLATE, status: 'draft', by: actorName, ...words });
     },
 
     loadPartyView: async (disputeId) => {

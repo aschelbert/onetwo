@@ -24,19 +24,21 @@ const REVISIONS_BEFORE_ESCALATION = 2;
 
 /**
  * Only answers to this version count; a revision asks both again.
- * Any reconsider means revise, even while the other owner has yet to answer.
+ * Any open reconsider means revise, even while the other owner has yet to answer.
+ * Closing needs every owner settled (accepted, or kept as written) and at least one accept.
  */
 export function responseState(decision: Decision, responses: PartyResponse[], parties: MediationParty[]): ResponseState {
   const mine = responses.filter(r => r.decisionId === decision.id);
   const answered = new Set(mine.map(r => r.partyId));
   const waitingOn = parties.filter(p => !answered.has(p.id)).map(p => p.id);
+  // A request the mediator answered with "kept as written" is settled: that was their final word.
   const reconsider = mine
-    .filter(r => r.response === 'reconsider')
+    .filter(r => r.response === 'reconsider' && !r.keptAt)
     .map(r => ({ partyId: r.partyId, lineId: r.lineId, reason: r.reason }));
 
   let state: ResponseStateKind;
   if (reconsider.length > 0) state = 'revise';
-  else if (waitingOn.length === 0 && parties.length > 0) state = 'ready_to_close';
+  else if (waitingOn.length === 0 && parties.length > 0 && mine.some(r => r.response === 'accept')) state = 'ready_to_close';
   else if (answered.size === 0) state = 'waiting_both';
   else state = 'waiting_one';
 
