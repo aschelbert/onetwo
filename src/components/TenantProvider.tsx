@@ -74,7 +74,8 @@ const defaultOnboarding: OnboardingState = {
 
 const defaultTenant: TenantInfo = {
   id: 'demo', name: 'Sunny Acres Condominium', subdomain: 'demo',
-  status: 'active', tier: 'facilities', pmSeat: true, features: { ...TIER_FEATURES.facilities },
+  // The demo building has Recess on, so it can be tried: slowing a heated agenda item in a running meeting.
+  status: 'active', tier: 'facilities', pmSeat: true, features: { ...TIER_FEATURES.facilities, recess: true },
   address: { street: '1234 Constitution Avenue NW', city: 'Washington', state: 'District of Columbia', zip: '20001' },
   totalUnits: 50, isDemo: true, onboarding: defaultOnboarding,
 };
