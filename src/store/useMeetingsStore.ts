@@ -60,11 +60,21 @@ interface MeetingsState {
   updateSession: (meetingId: string, patch: Partial<MeetingSession>) => void;
 }
 
+// Saves of one meeting go out one at a time, in the order they were asked for. Each save sends the
+// whole meeting, so two sent together could land out of order and the older one would win.
+const saving = new Map<string, Promise<unknown>>();
+
 // Helper: sync full meeting to DB after local mutation
 function syncMeeting(id: string) {
   if (!isBackendEnabled) return;
-  const m = useMeetingsStore.getState().meetings.find(x => x.id === id);
-  if (m) meetingsSvc.updateMeeting(id, m);
+  const send = () => {
+    const m = useMeetingsStore.getState().meetings.find(x => x.id === id);
+    return m ? meetingsSvc.updateMeeting(id, m) : undefined;
+  };
+  // A failed save is logged where it is made; it must not stop the ones queued behind it.
+  const next = (saving.get(id) ?? Promise.resolve()).then(send).catch(() => undefined);
+  saving.set(id, next);
+  void next.then(() => { if (saving.get(id) === next) saving.delete(id); });
 }
 
 // The demo's two upcoming board meetings are dated from today, so they are always ahead:
