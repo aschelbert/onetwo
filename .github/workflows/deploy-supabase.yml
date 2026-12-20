@@ -63,7 +63,8 @@ jobs:
           failed=""
           for fn in $FUNCTIONS; do
             echo "::group::$fn"
-            supabase functions deploy "$fn" --project-ref "$PROJECT" || failed="$failed $fn"
+            # --yes: the CLI asks before changing a hosted project, and a CI run cannot answer.
+            supabase functions deploy "$fn" --project-ref "$PROJECT" --yes || failed="$failed $fn"
             echo "::endgroup::"
           done
           if [ -n "$failed" ]; then
