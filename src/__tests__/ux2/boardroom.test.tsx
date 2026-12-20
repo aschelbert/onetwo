@@ -131,7 +131,7 @@ describe('Board Room', () => {
     expect(rows().every(r => r.querySelector('[data-used]')?.getAttribute('data-used') === '0')).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: /^Used · \d+$/ }));
     expect(rows().every(r => Number(r.querySelector('[data-used]')?.getAttribute('data-used')) > 0)).toBe(true);
-  });
+  }, 20000); // Renders the whole runbook table five times; a slow runner has gone past the 5s default.
 
   it('A situation with no runbook of its own opens with its steps, all by a person, and Take Action starts it', () => {
     renderAt('/boardroom?tab=runbooks&runbook=sit-fine-hearings');
