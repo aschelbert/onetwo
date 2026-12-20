@@ -30,9 +30,16 @@ export interface InvoiceEmailResult {
   error?: string;
 }
 
+/** Who an invoice is emailed to: the unit's owner, or the vendor or outside party an invoice with no unit bills. */
+export function invoiceRecipient(invoice: UnitInvoice, unit: Unit | undefined): { name: string; email: string; label: string } {
+  if (!invoice.unitNumber) return { name: invoice.payerName || 'Outside party', email: (invoice.payerEmail || '').trim(), label: invoice.payerName || 'this payer' };
+  return { name: unit?.owner || '', email: (unit?.email || '').trim(), label: `Unit ${invoice.unitNumber}` };
+}
+
 /**
- * Emails one invoice to the unit's owner with a payment link, and reports what happened.
- * Used where a person creates a charge by hand and needs to know whether the owner was told.
+ * Emails one invoice with a payment link, and reports what happened: to the unit's owner,
+ * or to the vendor or outside party it bills, who pays without signing in.
+ * Used where a person creates a charge by hand and needs to know whether the payer was told.
  */
 export async function emailUnitInvoice(
   invoice: UnitInvoice,
@@ -41,7 +48,8 @@ export async function emailUnitInvoice(
   tenantId: string | null,
 ): Promise<InvoiceEmailResult> {
   if (!supabase) return { sent: false, payLink: false, error: 'Email is not set up in this environment.' };
-  if (!unit?.email) return { sent: false, payLink: false, error: `No email address on file for Unit ${invoice.unitNumber}.` };
+  const to = invoiceRecipient(invoice, unit);
+  if (!to.email) return { sent: false, payLink: false, error: invoice.unitNumber ? `No email address on file for Unit ${invoice.unitNumber}.` : `No email address for ${to.label}.` };
   if (!tenantId) return { sent: false, payLink: false, error: 'No building is selected.' };
 
   const invoiceId = await savedInvoiceId(invoice.id);
@@ -52,8 +60,8 @@ export async function emailUnitInvoice(
       body: {
         invoiceId,
         unitNumber: invoice.unitNumber,
-        ownerName: unit.owner,
-        ownerEmail: unit.email,
+        ownerName: to.name,
+        ownerEmail: to.email,
         amount: invoice.amount,
         description: invoice.description,
         type: invoice.type,
@@ -68,7 +76,7 @@ export async function emailUnitInvoice(
       return { sent: false, payLink: false, error: detail || error.message || 'The email could not be sent.' };
     }
     if (data?.success && data.emailSent) return { sent: true, payLink: !!data.paymentUrl };
-    if (data?.emailOptedOut) return { sent: false, payLink: false, error: `Unit ${invoice.unitNumber}'s owner has email turned off, so the invoice was not emailed. They can turn it back on from their Account page, or the board can from Users.` };
+    if (data?.emailOptedOut) return { sent: false, payLink: false, error: invoice.unitNumber ? `Unit ${invoice.unitNumber}'s owner has email turned off, so the invoice was not emailed. They can turn it back on from their Account page, or the board can from Users.` : `${to.label} has asked not to be emailed, so the invoice was not emailed.` };
     return { sent: false, payLink: false, error: data?.error || 'The email was not accepted for delivery.' };
   } catch (err) {
     return { sent: false, payLink: false, error: String(err) };
