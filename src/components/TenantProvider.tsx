@@ -234,6 +234,8 @@ export default function TenantProvider({ children }: { children: React.ReactNode
         tier: sub?.tier || 'self_managed',
         pmSeat: !!sub?.pm_addon,
         features: feat ? {
+          // Recess. Off unless the building's row says otherwise.
+          recess: feat.recess === true,
           fiscalLens: feat.fiscal_lens,
           caseOps: feat.case_ops,
           complianceRunbook: feat.compliance_runbook,
@@ -405,6 +407,8 @@ export default function TenantProvider({ children }: { children: React.ReactNode
           tier: sub?.tier || 'self_managed',
         pmSeat: !!sub?.pm_addon,
           features: feat ? {
+            // Recess. Off unless the building's row says otherwise.
+            recess: feat.recess === true,
             fiscalLens: feat.fiscal_lens,
             caseOps: feat.case_ops,
             complianceRunbook: feat.compliance_runbook,
