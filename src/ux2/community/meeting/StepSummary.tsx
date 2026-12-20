@@ -12,7 +12,7 @@ import { channelLine, sendSummary } from '../meetingSend';
 import type { MeetingCtx } from './useMeeting';
 
 export function downloadRecord(ctx: MeetingCtx) {
-  const text = recordText({ building: ctx.building, meeting: ctx.m, items: ctx.items, attendance: ctx.present, unitCount: ctx.units.length, boardPresent: ctx.m.attendees.board, includeUnits: ctx.isBoard });
+  const text = recordText({ building: ctx.building, meeting: ctx.m, items: ctx.items, attendance: ctx.present, unitCount: ctx.units.length, boardPresent: ctx.m.attendees.board, includeUnits: ctx.isBoard, floor: ctx.floor });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
   a.download = `${ctx.m.title.replace(/[^\w]+/g, '-')}-${ctx.m.date}-record.txt`;
@@ -31,7 +31,7 @@ export default function StepSummary({ ctx }: { ctx: MeetingCtx }) {
   const [channels, setChannels] = useState<Record<Channel, boolean>>({ app: true, email: true, mail: reach.mail > 0 && mailConnected });
   const [sending, setSending] = useState(false);
   const title = `What the ${m.title} decided`;
-  const body = [decided, next ? `What happens next:\n${next}` : '', withMinutes && m.minutesApprovedAt ? `The approved minutes:\n\n${composeMinutes(items, `${m.title} · ${m.date}`)}` : ''].filter(Boolean).join('\n\n');
+  const body = [decided, next ? `What happens next:\n${next}` : '', withMinutes && m.minutesApprovedAt ? `The approved minutes:\n\n${composeMinutes(items, `${m.title} · ${m.date}`, ctx.floor)}` : ''].filter(Boolean).join('\n\n');
 
   if (!m.endedAt && ctx.row.state !== 'past') return <Card aria-label="Summary to owners" className="gap-2"><SectionLabel>Summary to owners</SectionLabel><Why>The summary is written from the record once the meeting is adjourned.</Why></Card>;
 

@@ -119,3 +119,15 @@ describe('a mediation in Current Actions', () => {
     expect(disputeRows([d({ step: 'trade' })], [], [], '2026-12-30')[0]).toMatchObject({ where: 'With the mediator', next: 'Mediator deciding', due: '2026-12-28', overdue: true });
   });
 });
+
+describe('a sealed mediation and the board-party asks', () => {
+  it('never turns a mediation into a board-party step, signature or check-in', async () => {
+    const { disputeAsks } = await import('@/ux2/boardroom/disputes/rows');
+    const base = { id: 'd1', tenantId: 't', caseId: null, title: 'Between Unit 4B and Unit 3B: Noise', origin: 'other', originRef: null, disputeType: 'neighbor', unitNumber: '4B', temperature: 'tense', leadUserId: 'me', leadRole: null, openedBy: null, feesPaused: false, legalRef: null, unknowns: [], groundRules: [], openedAt: '2026-12-01T00:00:00Z', closedAt: null };
+    const src = { parties: [], events: [], terms: [], plans: [], agreements: [], signatures: [], invoices: [] };
+    const open = { ...base, track: 'mediation', step: 'hear', status: 'open' };
+    const closed = { ...base, id: 'd2', track: 'mediation', step: 'closed', status: 'resolved', checkinOn: '2026-12-10' };
+    expect(disputeAsks({ id: 'me' }, { ...src, disputes: [open, closed] as never }, '2026-12-20')).toEqual([]);
+    expect(disputeAsks({ id: 'me' }, { ...src, disputes: [{ ...closed, track: 'board_party' }] as never }, '2026-12-20').map(a => a.key)).toEqual(['checkin']);
+  });
+});

@@ -202,7 +202,8 @@ export function stepDue(dispute: Pick<Dispute, 'id' | 'step' | 'openedAt'>, even
   if (dispute.step === 'hear') return addDays(opened, 3);
   if (dispute.step === 'confirm') {
     const mine = events.filter(e => e.disputeId === dispute.id);
-    const heard = mine.filter(e => e.kind === 'talk').map(e => e.createdAt).sort().pop()
+    // Only the two write-downs count; a coached talk later on does not restart the clock.
+    const heard = mine.filter(e => e.kind === 'talk' && e.body.startsWith('Heard ')).map(e => e.createdAt).sort().pop()
       ?? mine.filter(e => e.kind === 'step' && stepEventTarget(e) === 'confirm').map(e => e.createdAt).sort().pop();
     return addDays(day(heard ?? dispute.openedAt), 2);
   }
@@ -211,10 +212,15 @@ export function stepDue(dispute: Pick<Dispute, 'id' | 'step' | 'openedAt'>, even
 
 export const isHeard = (p?: Pick<DisputeParty, 'positionText'>) => !!p?.positionText.trim();
 
-export interface NextMove { kind: 'send_note' | 'hear_owner' | 'hear_board' | 'confirm_later' | 'later' | 'closed'; sentence: string; short: string }
+export type NextKind =
+  | 'send_note' | 'hear_owner' | 'hear_board' | 'write_summary' | 'fix_summary' | 'await_confirm' | 'build' | 'review_agreement'
+  | 'await_signatures' | 'later' | 'closed';
+export interface NextMove { kind: NextKind; sentence: string; short: string }
+
+type NextParty = Pick<DisputeParty, 'disputeId' | 'side' | 'displayName' | 'positionText'> & Partial<Pick<DisputeParty, 'summarySentAt' | 'confirmedAt' | 'correctionText'>>;
 
 /** What the lead does next, as the Next card says it and as a row shortens it. */
-export function nextMove(dispute: Pick<Dispute, 'id' | 'step' | 'status'>, parties: Pick<DisputeParty, 'disputeId' | 'side' | 'displayName' | 'positionText'>[]): NextMove {
+export function nextMove(dispute: Pick<Dispute, 'id' | 'step' | 'status'>, parties: NextParty[], o: { agreementOut?: boolean } = {}): NextMove {
   const mine = parties.filter(p => p.disputeId === dispute.id);
   const owner = mine.find(p => p.side === 'owner');
   const board = mine.find(p => p.side === 'board');
@@ -223,9 +229,23 @@ export function nextMove(dispute: Pick<Dispute, 'id' | 'step' | 'status'>, parti
   if (dispute.step === 'cool_down') return { kind: 'send_note', sentence: `Send ${first} the cooling-off note.`, short: 'Send the cooling-off note' };
   if (dispute.step === 'hear' && !isHeard(owner)) return { kind: 'hear_owner', sentence: `Hear ${first}'s side.`, short: `Hear ${first}'s side` };
   if (dispute.step === 'hear' && !isHeard(board)) return { kind: 'hear_board', sentence: "Write down the board's side.", short: "Write down the board's side" };
-  if (dispute.step === 'hear' || dispute.step === 'confirm') return { kind: 'confirm_later', sentence: `Next comes sending ${first} what you heard, to confirm. That arrives in the next release.`, short: `Confirm what you heard with ${first}` };
-  return { kind: 'later', sentence: `${STEP_NAME[dispute.step]} arrives in a later release.`, short: STEP_NAME[dispute.step] };
+  if (dispute.step === 'hear' || dispute.step === 'confirm') {
+    if (owner?.confirmedAt) return { kind: 'build', sentence: 'Build the agreement from what can move.', short: 'Build the agreement' };
+    if (owner?.summarySentAt) return { kind: 'await_confirm', sentence: `Waiting for ${first} to say if the summary is right.`, short: `Waiting on ${first} to confirm` };
+    if (owner?.correctionText) return { kind: 'fix_summary', sentence: 'Fix the summary and resend.', short: 'Fix the summary and resend' };
+    return { kind: 'write_summary', sentence: `Send ${first} what you heard, to confirm.`, short: `Confirm what you heard with ${first}` };
+  }
+  if (dispute.step === 'trade') return { kind: 'build', sentence: 'Build the agreement from what can move.', short: 'Build the agreement' };
+  if (dispute.step === 'agreement') {
+    return o.agreementOut
+      ? { kind: 'await_signatures', sentence: 'The agreement is out for signatures.', short: 'Waiting on signatures' }
+      : { kind: 'review_agreement', sentence: `Review the agreement and send it to ${first} to sign.`, short: 'Send the agreement to sign' };
+  }
+  return { kind: 'later', sentence: STEP_NAME[dispute.step], short: STEP_NAME[dispute.step] };
 }
+
+/** What is in dispute, taken from the dispute's title ("Unit 4B disputes the late fee"). */
+export const whatOf = (title: string) => title.replace(/^.*?\sdisputes\s+/, '') || title;
 
 /** The cooling-off note, as an Outbox draft. Never sent from here. */
 export function coolingNote(o: { ownerName: string; what: string; leadName: string; feesPaused: boolean }): { subject: string; body: string } {

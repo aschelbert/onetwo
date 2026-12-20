@@ -12,6 +12,7 @@ import { Button, Card, Chip, Inner, PillTabs, SectionLabel, Tile, TileRow, Table
 import { dayLabel } from '../../home/calendar';
 import { ONLINE_METHODS } from '../../funds/metrics';
 import { receiptRows, resalePacket, unitSummaries, type MeSnapshot, type UnitSummary } from '../metrics';
+import OwnerConcernCard from '../disputes/OwnerConcernCard';
 import MediationCard from '../mediation/MediationCard';
 import { useMyMediations } from '../mediation/useMyMediations';
 
@@ -405,6 +406,7 @@ export default function UnitsTab({ snap }: { snap: MeSnapshot }) {
         <div className="flex flex-col gap-4">
           <UnitDocuments units={shown} snap={snap} />
           <MoveHistory units={shown} snap={snap} />
+          <OwnerConcernCard units={shown.map(u => u.unit.number)} today={snap.today} />
           <UnitRequests units={shown} />
           <Responsibilities units={shown} snap={snap} />
         </div>

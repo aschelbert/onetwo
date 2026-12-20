@@ -2,43 +2,13 @@ import { describe, it, expect } from 'vitest';
 import libraryCsv from '../../../../supabase/seed/coach_plays.csv?raw';
 import { selectPlays } from '@/lib/disputes/selectPlay';
 import { fillSlots, KNOWN_SLOTS, SPOKEN_SLOT_PROMPTS } from '@/lib/disputes/fillSlots';
+import { parseLibrary } from '@/lib/disputes/parseLibrary';
 import { DISPUTE_TYPES, MOMENTS, SAFETY_MOMENT, type CoachPlay } from '@/types/disputes';
 
 // The seeded library itself (supabase/seed/coach_plays.csv), so the selection
 // rules are checked against the real plays and the library against the code.
 
-/** Splits CSV text into rows of fields; handles quoted fields with commas and doubled quotes. */
-function parseCsv(text: string): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [], field = '', quoted = false;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (quoted) {
-      if (c === '"' && text[i + 1] === '"') { field += '"'; i++; }
-      else if (c === '"') quoted = false;
-      else field += c;
-    } else if (c === '"') quoted = true;
-    else if (c === ',') { row.push(field); field = ''; }
-    else if (c === '\n' || c === '\r') {
-      if (c === '\r' && text[i + 1] === '\n') i++;
-      row.push(field); field = '';
-      if (row.some(f => f !== '')) rows.push(row);
-      row = [];
-    } else field += c;
-  }
-  if (field !== '' || row.length) { row.push(field); rows.push(row); }
-  return rows;
-}
-
-const [header, ...lines] = parseCsv(libraryCsv);
-const col = (name: string) => header.indexOf(name);
-const library: CoachPlay[] = lines.map(l => ({
-  id: l[col('id')], tenantId: null, moment: l[col('moment')],
-  temperature: l[col('temperature')] as CoachPlay['temperature'], disputeType: l[col('dispute_type')],
-  step: l[col('step')] as CoachPlay['step'], channel: l[col('channel')] as CoachPlay['channel'],
-  technique: l[col('technique')] as CoachPlay['technique'], say: l[col('say')], thenDo: l[col('then_do')], avoid: l[col('avoid')],
-  status: l[col('status')] as CoachPlay['status'], shownCount: 0, cooledCount: 0,
-}));
+const library: CoachPlay[] = parseLibrary(libraryCsv);
 
 describe('the seeded play library', () => {
   it('has 181 plays with unique ids, all shipped as drafts', () => {

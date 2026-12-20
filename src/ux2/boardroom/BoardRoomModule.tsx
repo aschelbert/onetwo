@@ -110,7 +110,8 @@ export default function BoardRoomModule() {
   const disputeParties = useDisputesStore(s => s.parties);
   const disputeEvents = useDisputesStore(s => s.events);
   const { roster } = useLeadRoster(snap.viewer);
-  const openDisputes = useMemo(() => (disputesOn ? disputeRows(allDisputes, disputeParties, snap.cases, snap.today, disputeEvents) : []), [disputesOn, allDisputes, disputeParties, disputeEvents, snap.cases, snap.today]);
+  const disputeAgreements = useDisputesStore(s => s.agreements);
+  const openDisputes = useMemo(() => (disputesOn ? disputeRows(allDisputes, disputeParties, snap.cases, snap.today, disputeEvents, disputeAgreements.filter(a => a.status === 'sent').map(a => a.disputeId)) : []), [disputesOn, allDisputes, disputeParties, disputeEvents, disputeAgreements, snap.cases, snap.today]);
   const openDispute = (id: string) => setParams(prev => { const p = new URLSearchParams(prev); p.set('view', `dispute:${id}`); p.delete('record'); p.delete('start'); return p; }, { replace: true });
 
   const openCase = (id: string) => setParams(prev => { const p = new URLSearchParams(prev); p.set('view', `case:${id}`); p.delete('record'); p.delete('start'); return p; }, { replace: true });

@@ -88,7 +88,12 @@ describe('stepDue', () => {
     expect(stepDue({ ...d, step: 'hear' })).toBe('2026-12-13');
   });
   it('gives two days after the second side was written down to confirm', () => {
-    const events = [event({ id: 'a', kind: 'talk', createdAt: '2026-12-12T10:00:00Z' }), event({ id: 'b', kind: 'talk', createdAt: '2026-12-14T10:00:00Z' }), event({ id: 'c', disputeId: 'other', kind: 'talk', createdAt: '2026-12-20T10:00:00Z' })];
+    const events = [
+      event({ id: 'a', kind: 'talk', body: 'Heard Dana Reyes.', createdAt: '2026-12-12T10:00:00Z' }), event({ id: 'b', kind: 'talk', body: 'Heard the board.', createdAt: '2026-12-14T10:00:00Z' }),
+      event({ id: 'c', disputeId: 'other', kind: 'talk', body: 'Heard the board.', createdAt: '2026-12-20T10:00:00Z' }),
+      // A coached talk afterwards does not restart the clock.
+      event({ id: 'e', kind: 'talk', body: 'Talked with Dana on a call.', createdAt: '2026-12-15T10:00:00Z' }),
+    ];
     expect(stepDue({ ...d, step: 'confirm' }, events)).toBe('2026-12-16');
   });
   it('sets no date for the later steps', () => {
@@ -102,7 +107,7 @@ describe('nextMove', () => {
     expect(nextMove({ ...d, step: 'cool_down' }, [party('owner'), party('board')]).sentence).toBe('Send Dana the cooling-off note.');
     expect(nextMove({ ...d, step: 'hear' }, [party('owner'), party('board')]).sentence).toBe("Hear Dana's side.");
     expect(nextMove({ ...d, step: 'hear' }, [party('owner', 'I never got the notice'), party('board')]).sentence).toBe("Write down the board's side.");
-    expect(nextMove({ ...d, step: 'confirm' }, [party('owner', 'x'), party('board', 'y')]).sentence).toBe('Next comes sending Dana what you heard, to confirm. That arrives in the next release.');
+    expect(nextMove({ ...d, step: 'confirm' }, [party('owner', 'x'), party('board', 'y')]).sentence).toBe('Send Dana what you heard, to confirm.');
   });
   it('numbers the steps one to five', () => {
     expect(stepNumber('cool_down')).toBe(1);

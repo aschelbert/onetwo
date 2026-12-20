@@ -74,7 +74,8 @@ const defaultOnboarding: OnboardingState = {
 
 const defaultTenant: TenantInfo = {
   id: 'demo', name: 'Sunny Acres Condominium', subdomain: 'demo',
-  status: 'active', tier: 'facilities', pmSeat: true, features: { ...TIER_FEATURES.facilities },
+  // The demo building has Recess on, so it can be tried: slowing a heated agenda item in a running meeting.
+  status: 'active', tier: 'facilities', pmSeat: true, features: { ...TIER_FEATURES.facilities, recess: true },
   address: { street: '1234 Constitution Avenue NW', city: 'Washington', state: 'District of Columbia', zip: '20001' },
   totalUnits: 50, isDemo: true, onboarding: defaultOnboarding,
 };
@@ -246,6 +247,9 @@ export default function TenantProvider({ children }: { children: React.ReactNode
           reserveStudyTools: feat.reserve_study_tools,
           // Common Ground. Off unless the building's row says otherwise.
           disputes: feat.disputes === true,
+          disputesOwner: feat.disputes_owner === true,
+          // Recess. Off unless the building's row says otherwise.
+          recess: feat.recess === true,
           // Mediation between two owners (The Table). Off unless the building's row says otherwise.
           mediation: feat.mediation === true,
         } : {},
@@ -421,6 +425,9 @@ export default function TenantProvider({ children }: { children: React.ReactNode
             reserveStudyTools: feat.reserve_study_tools,
             // Common Ground. Off unless the building's row says otherwise.
             disputes: feat.disputes === true,
+            disputesOwner: feat.disputes_owner === true,
+            // Recess. Off unless the building's row says otherwise.
+            recess: feat.recess === true,
             // Mediation between two owners (The Table). Off unless the building's row says otherwise.
             mediation: feat.mediation === true,
           } : {},

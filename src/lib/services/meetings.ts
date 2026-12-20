@@ -1,6 +1,7 @@
 import { supabase, logDbError } from '@/lib/supabase';
 import type { Meeting } from '@/store/useMeetingsStore';
 import type { AgendaAttachment, Ballot, UnitAttendance } from '@/ux2/community/meetingRecord';
+import type { ItemFloor } from '@/ux2/community/floor/types';
 
 function rowToMeeting(row: Record<string, unknown>): Meeting {
   return {
@@ -98,18 +99,20 @@ export async function deleteMeeting(id: string): Promise<boolean> {
 
 // ── The board-only side of a meeting ─────────────────────────────────────────
 
-export interface MeetingPrivate { attachments: AgendaAttachment[]; attendance: UnitAttendance[] }
+/** `floor` is the record of any agenda item that was slowed, by item id. */
+export interface MeetingPrivate { attachments: AgendaAttachment[]; attendance: UnitAttendance[]; floor: Record<string, ItemFloor> }
 
 export async function fetchMeetingPrivate(meetingId: string): Promise<MeetingPrivate | null> {
   if (!supabase) return null;
-  const { data, error } = await supabase.from('meeting_private').select('attachments, attendance').eq('meeting_id', meetingId).maybeSingle();
+  const { data, error } = await supabase.from('meeting_private').select('*').eq('meeting_id', meetingId).maybeSingle();
   if (error) { logDbError('fetchMeetingPrivate error:', error); return null; }
-  return { attachments: (data?.attachments ?? []) as AgendaAttachment[], attendance: (data?.attendance ?? []) as UnitAttendance[] };
+  return { attachments: (data?.attachments ?? []) as AgendaAttachment[], attendance: (data?.attendance ?? []) as UnitAttendance[], floor: (data?.floor ?? {}) as Record<string, ItemFloor> };
 }
 
+// The floor column is sent only once an item has been slowed, so a building that never uses Recess writes what it always did.
 export async function saveMeetingPrivate(tenantId: string, meetingId: string, rec: MeetingPrivate): Promise<boolean> {
   if (!supabase) return false;
-  const { error } = await supabase.from('meeting_private').upsert({ meeting_id: meetingId, tenant_id: tenantId, attachments: rec.attachments, attendance: rec.attendance, updated_at: new Date().toISOString() }, { onConflict: 'meeting_id' });
+  const { error } = await supabase.from('meeting_private').upsert({ meeting_id: meetingId, tenant_id: tenantId, attachments: rec.attachments, attendance: rec.attendance, ...(Object.keys(rec.floor ?? {}).length ? { floor: rec.floor } : {}), updated_at: new Date().toISOString() }, { onConflict: 'meeting_id' });
   if (error) { logDbError('saveMeetingPrivate error:', error); return false; }
   return true;
 }
