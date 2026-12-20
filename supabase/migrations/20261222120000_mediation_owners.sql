@@ -171,7 +171,8 @@ as $$
     join public.tenant_users tu on tu.id = dp.tenant_user_id and tu.tenant_id = d.tenant_id
     where d.track = 'mediation'
       and tu.user_id = (select auth.uid())
-      and (public.current_tenant_id() is null or d.tenant_id = public.current_tenant_id())
+      -- Only the building the caller is working in, as the tenant_scope rule has it.
+      and d.tenant_id = public.current_tenant_id()
       and (d.status = 'open'
            or d.closed_at > now() - interval '60 days'
            or (d.status = 'resolved' and d.checkin_on is not null and d.checkin_on <= current_date
