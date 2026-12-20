@@ -109,6 +109,7 @@ describe('edge functions act on the building the request names', () => {
     // Looks the staff member up in the caller's building; staffPaymentAuth.test.ts covers the rest.
     { fn: 'staff-payment', body: { action: 'check_staff_status', staffId: '44444444-4444-4444-8444-444444444444' } },
     { fn: 'connect-mail-provider', body: { action: 'disconnect' } },
+    { fn: 'mail-print-pack', body: { action: 'link', recordId: 'mr_abc12345' } },
   ];
 
   for (const { fn, body, reads } of cases) {

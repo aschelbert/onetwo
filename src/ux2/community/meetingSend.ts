@@ -37,6 +37,8 @@ async function mailLetters(units: Pick<Unit, 'number' | 'owner'>[], subject: str
   })));
   const sent = results.filter(r => r.status === 'fulfilled').length;
   const failed = results.find(r => r.status === 'rejected') as PromiseRejectedResult | undefined;
+  // A building that posts its own letters has only made them ready: say so, so the notice is not taken as mailed.
+  if (!failed && sent && mail.mailingSettings.mailProvider === 'self') return { sent, note: `${sent} letter${sent === 1 ? ' is' : 's are'} ready to print and post in Board Room › Outbox; not mailed until the posting is recorded` };
   return { sent, note: failed ? `${results.length - sent} letter${results.length - sent === 1 ? '' : 's'} not sent: ${(failed.reason as Error)?.message ?? 'the mail service refused it'}` : undefined };
 }
 

@@ -160,11 +160,13 @@ export function inboxSummary(rows: InboxRow[]) {
 export function outboxSummary(s: BoardRoomSnapshot) {
   const drafts = s.letters.filter(l => l.status === 'draft');
   const sent = [...s.letters.filter(l => l.status === 'sent')].sort((a, b) => (b.sentDate || '').localeCompare(a.sentDate || ''));
-  const ended: string[] = ['delivered', 'returned', 'failed', 'draft'];
+  const ended: string[] = ['delivered', 'returned', 'failed', 'draft', 'approved', 'to-post'];
+  /** Letters the building posts itself that nobody has posted yet. */
+  const toPost = s.mailRecords.filter(m => m.status === 'to-post');
   const inTransit = s.mailRecords.filter(m => !ended.includes(m.status));
   const delivered = s.mailRecords.filter(m => m.status === 'delivered');
-  const spent = s.mailRecords.filter(m => m.status !== 'draft' && m.status !== 'failed').reduce((t, m) => t + (m.cost?.totalCents ?? 0), 0);
-  return { drafts, sent, inTransit, delivered, templates: s.templates, spentCents: spent, sentThisMonth: sent.filter(l => (l.sentDate || '').slice(0, 7) === s.today.slice(0, 7)).length };
+  const spent = s.mailRecords.filter(m => m.status !== 'draft' && m.status !== 'failed' && m.status !== 'approved' && m.status !== 'to-post').reduce((t, m) => t + (m.cost?.totalCents ?? 0), 0);
+  return { drafts, sent, toPost, inTransit, delivered, templates: s.templates, spentCents: spent, sentThisMonth: sent.filter(l => (l.sentDate || '').slice(0, 7) === s.today.slice(0, 7)).length };
 }
 
 // ── Archive ──────────────────────────────────────────────────────────────────

@@ -114,7 +114,13 @@ describe('Building', () => {
       useMailStore.getState().updateMailingSettings({ mailConnected: false, mailProvider: '', mailStatus: '' });
       renderAt('/building?tab=contracts');
       expect(document.querySelector('tr[data-mail-vendor]')).toBeNull();
-      expect(screen.getByRole('button', { name: 'choose one' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'choose how letters go out' })).toBeTruthy();
+      cleanup();
+      // A building that posts its own letters has no mail vendor to list.
+      useMailStore.getState().updateMailingSettings({ mailConnected: true, mailProvider: 'self', mailStatus: 'verified' });
+      renderAt('/building?tab=contracts');
+      expect(document.querySelector('tr[data-mail-vendor]')).toBeNull();
+      expect(document.body.textContent).toContain('prints and posts its own letters, so there is no mail vendor');
       cleanup();
       useMailStore.getState().updateMailingSettings({ mailConnected: true, mailProvider: 'docupost', mailStatus: 'verified' });
       renderAt('/building?tab=contracts');

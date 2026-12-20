@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useBuildingStore } from '@/store/useBuildingStore';
 import { useVendorTrackerStore } from '@/store/useVendorTrackerStore';
 import { useMailStore } from '@/store/useMailStore';
-import { mailProviderLabel } from '@/types/mail';
+import { isSelfPosted, mailProviderLabel } from '@/types/mail';
 import { fmt } from '@/lib/formatters';
 import { Button, Card, Chip, Inner, SectionLabel, Table, Th, Td, Cell, KV, Why, Field, INPUT, HeaderActions } from '../../components';
 import { dayLabel } from '../../home/calendar';
@@ -68,7 +68,9 @@ export default function ContractsTab({ snap, isBoard }: { snap: BuildingSnapshot
   const setOn = useRunbookSwitches(s => s.setOn);
   const updateVendor = useBuildingStore(s => s.updateVendor);
   const mail = useMailStore(s => s.mailingSettings);
-  const mailOn = mail.mailConnected && !!mail.mailProvider;
+  // A mail vendor is a vendor; a building that posts its own letters has none.
+  const mailChosen = mail.mailConnected && !!mail.mailProvider;
+  const mailOn = mailChosen && !isSelfPosted(mail.mailProvider);
   const manageMail = () => navigate('/funds?tab=settings&section=mailing');
   const [adding, setAdding] = useState(false);
   const [renewing, setRenewing] = useState<string | null>(null);
@@ -147,7 +149,7 @@ export default function ContractsTab({ snap, isBoard }: { snap: BuildingSnapshot
             </tbody>
           </Table>
         )}
-        <Why>{sum.vendors} vendor{sum.vendors === 1 ? '' : 's'}. {sum.needs1099.length} {sum.needs1099.length === 1 ? 'is' : 'are'} over $600 this year, so their 1099s go out Jan 31 from Funds. Bills, work orders and payments stay in <button type="button" onClick={() => navigate('/funds?tab=expenses')} className="font-semibold text-ux2-teal hover:underline">Funds › Expenses</button>; this list is who they are and what they signed.{mailOn ? ` ${mailProviderLabel(mail)} is the building's mail vendor; it bills the building per letter and is managed under Funds › Accounts and ledger › Bank & Mail.` : isBoard ? <> No mail vendor is connected yet; <button type="button" onClick={manageMail} className="font-semibold text-ux2-teal hover:underline">choose one</button> so certified letters print and mail themselves.</> : null}</Why>
+        <Why>{sum.vendors} vendor{sum.vendors === 1 ? '' : 's'}. {sum.needs1099.length} {sum.needs1099.length === 1 ? 'is' : 'are'} over $600 this year, so their 1099s go out Jan 31 from Funds. Bills, work orders and payments stay in <button type="button" onClick={() => navigate('/funds?tab=expenses')} className="font-semibold text-ux2-teal hover:underline">Funds › Expenses</button>; this list is who they are and what they signed.{mailOn ? ` ${mailProviderLabel(mail)} is the building's mail vendor; it bills the building per letter and is managed under Funds › Accounts and ledger › Bank & Mail.` : mailChosen ? ' The building prints and posts its own letters, so there is no mail vendor.' : isBoard ? <> No mail vendor is connected yet; <button type="button" onClick={manageMail} className="font-semibold text-ux2-teal hover:underline">choose how letters go out</button>.</> : null}</Why>
       </Card>
 
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
