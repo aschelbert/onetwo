@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useFinancialStore } from '@/store/useFinancialStore';
 import { fmt, getOrdinalSuffix } from '@/lib/formatters';
-import { supabase } from '@/lib/supabase';
+import { supabase, getActiveTenantId } from '@/lib/supabase';
 import type { Unit, UnitInvoice } from '@/types/financial';
 
 const PAGE_SIZE = 12;
@@ -42,7 +42,7 @@ export default function MyBalanceTab({ activeUnit }: { activeUnit: Unit }) {
     if (!supabase) { alert('Backend not connected.'); return; }
     try {
       const { data, error } = await supabase.functions.invoke('connect-stripe-account', {
-        body: { action: 'create_checkout', amount, description, unitNumber: activeUnit.number, stripeConnectId, returnUrl: window.location.href },
+        body: { tenantId: getActiveTenantId(), action: 'create_checkout', amount, description, unitNumber: activeUnit.number, stripeConnectId, returnUrl: window.location.href },
       });
       if (error) throw error;
       if (data?.checkoutUrl) window.location.href = data.checkoutUrl;
@@ -54,7 +54,7 @@ export default function MyBalanceTab({ activeUnit }: { activeUnit: Unit }) {
     if (!supabase) { alert('Backend not connected.'); return; }
     try {
       const { data, error } = await supabase.functions.invoke('connect-stripe-account', {
-        body: { action: 'create_subscription', amount: activeUnit.monthlyFee, unitNumber: activeUnit.number, stripeConnectId, returnUrl: window.location.href },
+        body: { tenantId: getActiveTenantId(), action: 'create_subscription', amount: activeUnit.monthlyFee, unitNumber: activeUnit.number, stripeConnectId, returnUrl: window.location.href },
       });
       if (error) throw error;
       if (data?.checkoutUrl) window.location.href = data.checkoutUrl;
@@ -65,7 +65,7 @@ export default function MyBalanceTab({ activeUnit }: { activeUnit: Unit }) {
     if (!supabase) { alert('Backend not connected.'); return; }
     try {
       const { data, error } = await supabase.functions.invoke('connect-stripe-account', {
-        body: { action: 'create_billing_portal', stripeConnectId, returnUrl: window.location.href },
+        body: { tenantId: getActiveTenantId(), action: 'create_billing_portal', stripeConnectId, returnUrl: window.location.href },
       });
       if (error) throw error;
       if (data?.portalUrl) window.location.href = data.portalUrl;

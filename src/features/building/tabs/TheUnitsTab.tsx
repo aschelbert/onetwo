@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { useFinancialStore } from '@/store/useFinancialStore';
 import { useBuildingStore } from '@/store/useBuildingStore';
 import { useAuthStore } from '@/store/useAuthStore';
-import { supabase } from '@/lib/supabase';
+import { supabase, getActiveTenantId } from '@/lib/supabase';
 import Modal from '@/components/ui/Modal';
 import type { Unit, UnitInvoice } from '@/types/financial';
 
@@ -307,7 +307,7 @@ export default function TheUnitsTab({ variant = 'fiscal', compact = false }: { v
     }
     try {
       const { data, error } = await supabase.functions.invoke('connect-stripe-account', {
-        body: {
+        body: { tenantId: getActiveTenantId(),
           action: 'create',
           buildingName: building.name,
           returnUrl: window.location.href,
@@ -332,7 +332,7 @@ export default function TheUnitsTab({ variant = 'fiscal', compact = false }: { v
     }
     try {
       const { data, error } = await supabase.functions.invoke('connect-stripe-account', {
-        body: {
+        body: { tenantId: getActiveTenantId(),
           action: 'check_status',
           returnUrl: window.location.href,
         },

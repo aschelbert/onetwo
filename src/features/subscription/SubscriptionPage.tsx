@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useTenantContext } from '@/components/TenantProvider';
-import { supabase, isBackendEnabled } from '@/lib/supabase';
+import { supabase, isBackendEnabled, getActiveTenantId } from '@/lib/supabase';
 import { TIERS, ADDONS, getTierById, getTierDisplayName, getAddOnPrice } from '@/lib/tiers';
 import type { SubscriptionTier, BillingInterval, AddOnId } from '@/lib/tiers';
 import { Shield, AlertTriangle, Check, X, CreditCard, RotateCcw, ExternalLink, ChevronDown, ChevronUp } from 'lucide-react';
@@ -134,7 +134,7 @@ export default function SubscriptionPage({ embedded }: { embedded?: boolean } = 
             'Authorization': `Bearer ${session.access_token}`,
             'apikey': import.meta.env.VITE_SUPABASE_ANON_KEY,
           },
-          body: JSON.stringify({ action, ...extra }),
+          body: JSON.stringify({ tenantId: getActiveTenantId(), action, ...extra }),
         },
       );
       const data = await res.json();
@@ -222,7 +222,7 @@ export default function SubscriptionPage({ embedded }: { embedded?: boolean } = 
             'Authorization': `Bearer ${session.access_token}`,
             'apikey': import.meta.env.VITE_SUPABASE_ANON_KEY,
           },
-          body: JSON.stringify({ origin: window.location.origin }),
+          body: JSON.stringify({ tenantId: getActiveTenantId(), origin: window.location.origin }),
         },
       );
       const data = await res.json();

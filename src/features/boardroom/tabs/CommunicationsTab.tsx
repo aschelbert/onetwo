@@ -7,7 +7,7 @@ import { useAuthStore } from '@/store/useAuthStore';
 import { useFinancialStore } from '@/store/useFinancialStore';
 import { useBuildingStore } from '@/store/useBuildingStore';
 import { useCommunicationsStore } from '@/store/useCommunicationsStore';
-import { supabase } from '@/lib/supabase';
+import { supabase, getActiveTenantId } from '@/lib/supabase';
 import Modal from '@/components/ui/Modal';
 import ComposePanel from '../components/ComposePanel';
 import type { ComposePanelContext } from '@/types/communication';
@@ -190,7 +190,7 @@ export default function CommunicationsTab() {
           const res = await fetch(`${sbUrl}/functions/v1/send-announcement`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'Authorization': session ? `Bearer ${session.access_token}` : `Bearer ${sbKey}`, 'apikey': sbKey },
-            body: JSON.stringify({ title: annForm.title, announcementBody: annForm.body, category: annForm.category || 'general', postedBy: roleName, recipients }),
+            body: JSON.stringify({ tenantId: getActiveTenantId(), title: annForm.title, announcementBody: annForm.body, category: annForm.category || 'general', postedBy: roleName, recipients }),
           });
           if (res.ok) {
             const data = await res.json();

@@ -2,6 +2,8 @@
 // Creates a Chargebee Self-Serve Portal session for the current tenant.
 // Zero dependencies -- raw fetch to Chargebee API + Supabase REST/Auth.
 
+import { callerMembership } from "../_shared/supabaseRest.ts";
+
 const SB_URL = Deno.env.get("SUPABASE_URL") || "";
 const SB_ANON = Deno.env.get("SUPABASE_ANON_KEY") || "";
 const SB_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
@@ -62,12 +64,9 @@ Deno.serve(async (req) => {
     const user = await userRes.json();
 
     // ── Authz: caller must be board_member ──
-    const tu = await sbQuery("GET", "tenant_users", {
-      user_id: `eq.${user.id}`,
-      role: "eq.board_member",
-      select: "tenant_id",
-    });
-    if (!tu?.tenant_id) {
+    const body = await req.json().catch(() => ({}));
+    const tu = await callerMembership(user.id, body.tenantId);
+    if (tu?.role !== "board_member") {
       return jsonResponse(
         { error: "Only board members can access the billing portal" },
         403,
@@ -88,13 +87,7 @@ Deno.serve(async (req) => {
     }
 
     // ── Determine redirect URL ──
-    let origin: string | undefined;
-    try {
-      const body = await req.json();
-      origin = body.origin;
-    } catch {
-      // no body or not JSON -- that is fine
-    }
+    const origin: string | undefined = typeof body.origin === "string" ? body.origin : undefined;
     const redirectUrl = (origin || req.headers.get("origin") || "https://app.getonetwo.com") + "/subscription";
 
     // ── Create Chargebee portal session ──

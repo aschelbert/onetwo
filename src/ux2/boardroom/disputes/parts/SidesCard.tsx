@@ -36,7 +36,7 @@ export default function SidesCard({ dispute, parties, editing, onEdit, onSave, c
                     {p.confirmedAt ? <Chip tone="sage">Confirmed {day(p.confirmedAt)}</Chip>
                       : p.summarySentAt ? <Chip tone="navy">Sent {day(p.summarySentAt)}</Chip>
                         : p.correctionText ? <Chip tone="red">Not quite{notQuiteOn ? `, ${day(notQuiteOn)}` : ''}</Chip>
-                        : isHeard(p) ? <Chip tone="amber">Not confirmed yet</Chip> : <Chip tone="ghost">Not heard yet</Chip>}
+                        : isHeard(p) ? (p.side === 'board' ? <Chip tone="sage">Heard</Chip> : <Chip tone="amber">Not confirmed yet</Chip>) : <Chip tone="ghost">Not heard yet</Chip>}
                   </div>
                   {isHeard(p) ? (
                     <>

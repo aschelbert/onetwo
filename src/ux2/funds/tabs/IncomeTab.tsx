@@ -2,13 +2,14 @@ import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useFinancialStore } from '@/store/useFinancialStore';
 import { useIssuesStore } from '@/store/useIssuesStore';
+import { useBuildingStore } from '@/store/useBuildingStore';
 import { fmt } from '@/lib/formatters';
 import type { Unit, UnitInvoice } from '@/types/financial';
 import { Button, Card, Chip, Inner, PillTabs, TileSwitcher, type TileSection, Ring, Table, Th, Td, Cell, RowMenu, SearchInput, Why, Field, INPUT } from '../../components';
 import { dayLabel } from '../../home/calendar';
 import { ONLINE_METHODS, agingTotals, behind, collected, invoiceSummary, monthName, openAssessments, ordinal, unpaidFees, type BehindUnit, type FundsSnapshot } from '../metrics';
 import type { FundsTab } from '../FundsPage';
-import { emailUnitInvoice } from '@/lib/services/invoicing';
+import { emailUnitInvoice, invoiceRecipient } from '@/lib/services/invoicing';
 
 type Section = 'ledger' | 'behind' | 'invoices';
 const SECTIONS: Section[] = ['ledger', 'behind', 'invoices'];
@@ -55,11 +56,12 @@ function useChargeEmail(): { notice: ChargeNotice; emailCharge: OnCharged; resen
   const emailCharge: OnCharged = invoice => {
     const fin = useFinancialStore.getState();
     const unit = fin.units.find(u => u.number === invoice.unitNumber);
-    const what = `${fmt(invoice.amount)} charge to Unit ${invoice.unitNumber}`;
+    const to = invoiceRecipient(invoice, unit);
+    const what = invoice.unitNumber ? `${fmt(invoice.amount)} charge to Unit ${invoice.unitNumber}` : `${fmt(invoice.amount)} invoice to ${to.name}`;
     if (invoice.status === 'paid') { setNotice({ tone: 'ok', text: `${what} recorded and paid from the unit's credit. No invoice was emailed.` }); return; }
-    setNotice({ tone: 'busy', text: `${what} recorded. Emailing the invoice to ${unit?.email || 'the owner'}…` });
+    setNotice({ tone: 'busy', text: `${what} recorded. Emailing the invoice to ${to.email || (invoice.unitNumber ? 'the owner' : to.name)}…` });
     void emailUnitInvoice(invoice, unit, fin.stripeConnectId, fin.tenantId).then(r => {
-      if (r.sent) setNotice({ tone: r.payLink ? 'ok' : 'warn', text: `${what} recorded. Invoice emailed to ${unit?.email}${r.payLink ? ' with a link to pay online.' : ', but without a link to pay online.'}` });
+      if (r.sent) setNotice({ tone: r.payLink ? 'ok' : 'warn', text: `${what} recorded. Invoice emailed to ${to.email}${r.payLink ? ' with a link to pay online.' : ', but without a link to pay online.'}` });
       else setNotice({ tone: 'warn', text: `${what} recorded, but the invoice was not emailed: ${r.error}` });
     });
   };
@@ -69,10 +71,11 @@ function useChargeEmail(): { notice: ChargeNotice; emailCharge: OnCharged; resen
     const unit = fin.units.find(u => u.number === invoice.unitNumber);
     const owed = Math.round((invoice.amount - (invoice.paidAmount ?? 0)) * 100) / 100;
     if (invoice.status === 'paid' || owed <= 0) { setNotice({ tone: 'ok', text: `Invoice ${invoice.id} is paid, so it was not emailed.` }); return; }
-    const what = `Invoice ${invoice.id} for Unit ${invoice.unitNumber} (${fmt(owed)} owed)`;
-    setNotice({ tone: 'busy', text: `Emailing ${what} to ${unit?.email || 'the owner'}…` });
+    const to = invoiceRecipient(invoice, unit);
+    const what = `Invoice ${invoice.id} for ${to.label === 'this payer' ? to.name : to.label} (${fmt(owed)} owed)`;
+    setNotice({ tone: 'busy', text: `Emailing ${what} to ${to.email || (invoice.unitNumber ? 'the owner' : to.name)}…` });
     void emailUnitInvoice({ ...invoice, amount: owed }, unit, fin.stripeConnectId, fin.tenantId).then(r => {
-      if (r.sent) setNotice({ tone: r.payLink ? 'ok' : 'warn', text: `${what} emailed to ${unit?.email}${r.payLink ? ' with a new link to pay online.' : ', but without a link to pay online.'}` });
+      if (r.sent) setNotice({ tone: r.payLink ? 'ok' : 'warn', text: `${what} emailed to ${to.email}${r.payLink ? ' with a new link to pay online.' : ', but without a link to pay online.'}` });
       else setNotice({ tone: 'warn', text: `${what} was not emailed: ${r.error}` });
     });
   };
@@ -268,9 +271,36 @@ function BehindCard({ snap, beh, onLedger, onPay }: { snap: FundsSnapshot; beh: 
 
 type InvoiceFilter = 'all' | 'open' | 'paid' | 'dues' | 'fees';
 
+/** Bill to someone who is not a unit: a vendor or an outside party. */
+const OUTSIDE = '+';
+
 function InvoiceForm({ units, onClose, onCharged }: { units: Unit[]; onClose: () => void; onCharged: OnCharged }) {
   const create = useFinancialStore(s => s.createUnitInvoice);
-  const [unit, setUnit] = useState(units[0]?.number ?? '');
+  const vendors = useBuildingStore(s => s.vendors);
+  const [unit, setUnit] = useState(units[0]?.number ?? OUTSIDE);
+  const [payer, setPayer] = useState('');
+  const [payerEmail, setPayerEmail] = useState('');
+  const outside = unit === OUTSIDE;
+  // A vendor picked by name brings its email along.
+  const namePayer = (name: string) => {
+    setPayer(name);
+    const v = vendors.find(x => x.name.toLowerCase() === name.trim().toLowerCase());
+    if (v?.email) setPayerEmail(v.email);
+  };
+  // An invoice to an outside party is no charge to a unit: it names who is billed and touches no unit's balance.
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const n = Number(amount);
+    if (!Number.isFinite(n) || n <= 0) return;
+    if (outside) {
+      if (!payer.trim()) return;
+      onCharged(create('', 'other', n, desc || 'Invoice', undefined, due || undefined, { payer: { name: payer.trim(), email: payerEmail.trim() } }));
+    } else {
+      if (!unit) return;
+      onCharged(create(unit, type, n, desc || 'Invoice', undefined, due || undefined, type === 'special_assessment' ? { fund } : undefined));
+    }
+    onClose();
+  };
   const [type, setType] = useState<UnitInvoice['type']>('fee');
   const [fund, setFund] = useState<'reserve' | 'operating'>('reserve');
   const [amount, setAmount] = useState('');
@@ -279,17 +309,31 @@ function InvoiceForm({ units, onClose, onCharged }: { units: Unit[]; onClose: ()
   return (
     <form
       aria-label="New invoice"
-      onSubmit={e => { e.preventDefault(); const n = Number(amount); if (!unit || !Number.isFinite(n) || n <= 0) return; onCharged(create(unit, type, n, desc || 'Invoice', undefined, due || undefined, type === 'special_assessment' ? { fund } : undefined)); onClose(); }}
+      onSubmit={submit}
       className="flex flex-wrap items-end gap-3 rounded-[14px] border border-ux2-navy bg-white px-3.5 py-3"
     >
       <div className="w-full text-sm font-semibold text-ux2-ink">New invoice · fee, assessment, repair or amenity</div>
-      <Field label="Unit" className="w-[120px]"><select value={unit} onChange={e => setUnit(e.target.value)} className={INPUT}>{units.map(u => <option key={u.number} value={u.number}>{u.number} · {u.owner}</option>)}</select></Field>
-      <Field label="Type" className="w-[170px]"><select value={type} onChange={e => setType(e.target.value as UnitInvoice['type'])} className={INPUT}><option value="fee">Fee or repair charge</option><option value="special_assessment">Special assessment</option><option value="amenity_fee">Amenity fee</option><option value="monthly">Dues</option></select></Field>
-      {type === 'special_assessment' && <Field label="For" className="w-[200px]"><select aria-label="Assessment fund" value={fund} onChange={e => setFund(e.target.value as 'reserve' | 'operating')} className={INPUT}><option value="reserve">A major repair · reserve fund</option><option value="operating">An operating shortfall</option></select></Field>}
+      <Field label="Bill to" className="w-[230px]">
+        <select value={unit} onChange={e => setUnit(e.target.value)} className={INPUT}>
+          {units.map(u => <option key={u.number} value={u.number}>{u.number} · {u.owner}</option>)}
+          <option value={OUTSIDE}>Someone else · vendor or outside party</option>
+        </select>
+      </Field>
+      {outside && (
+        <>
+          <Field label="Name" className="w-[200px]">
+            <input list="invoice-payers" value={payer} onChange={e => namePayer(e.target.value)} placeholder="Vendor, insurer, contractor" className={INPUT} />
+            <datalist id="invoice-payers">{vendors.map(v => <option key={v.id} value={v.name} />)}</datalist>
+          </Field>
+          <Field label="Email" className="w-[210px]"><input type="email" value={payerEmail} onChange={e => setPayerEmail(e.target.value)} placeholder="billing@example.com" className={INPUT} /></Field>
+        </>
+      )}
+      {!outside && <Field label="Type" className="w-[170px]"><select value={type} onChange={e => setType(e.target.value as UnitInvoice['type'])} className={INPUT}><option value="fee">Fee or repair charge</option><option value="special_assessment">Special assessment</option><option value="amenity_fee">Amenity fee</option><option value="monthly">Dues</option></select></Field>}
+      {!outside && type === 'special_assessment' && <Field label="For" className="w-[200px]"><select aria-label="Assessment fund" value={fund} onChange={e => setFund(e.target.value as 'reserve' | 'operating')} className={INPUT}><option value="reserve">A major repair · reserve fund</option><option value="operating">An operating shortfall</option></select></Field>}
       <Field label="Amount" className="w-[120px]"><input inputMode="decimal" placeholder="$" value={amount} onChange={e => setAmount(e.target.value)} className={INPUT} /></Field>
-      <Field label="What for" className="min-w-[180px] flex-1"><input value={desc} onChange={e => setDesc(e.target.value)} placeholder="Repair charge · door closer" className={INPUT} /></Field>
+      <Field label="What for" className="min-w-[180px] flex-1"><input value={desc} onChange={e => setDesc(e.target.value)} placeholder={outside ? 'Damage to the lobby door · Oct 3' : 'Repair charge · door closer'} className={INPUT} /></Field>
       <Field label="Due" className="w-[150px]"><input type="date" value={due} onChange={e => setDue(e.target.value)} className={INPUT} /></Field>
-      <div className="flex gap-2"><Button type="submit" size="sm" disabled={!amount}>Create and email</Button><Button type="button" size="sm" variant="ghost" onClick={onClose}>Cancel</Button></div>
+      <div className="flex gap-2"><Button type="submit" size="sm" disabled={!amount || (outside && !payer.trim())}>Create and email</Button><Button type="button" size="sm" variant="ghost" onClick={onClose}>Cancel</Button></div>
     </form>
   );
 }
@@ -313,11 +357,11 @@ function InvoicesCard({ snap, onLedger, creating, setCreating, charge }: { snap:
   const rows = live.filter(i => filter === 'all' ? true : filter === 'open' ? i.status !== 'paid' : filter === 'paid' ? i.status === 'paid' : filter === 'dues' ? i.type === 'monthly' : i.type !== 'monthly');
   const shown = all ? rows : rows.slice(0, 8);
   const owner = (n: string) => snap.units.find(u => u.number === n)?.owner ?? '';
-  const typeLabel: Record<UnitInvoice['type'], string> = { monthly: 'Dues', special_assessment: 'Special assessment', fee: 'Fee', amenity_fee: 'Amenity fee' };
+  const typeLabel: Record<UnitInvoice['type'], string> = { monthly: 'Dues', special_assessment: 'Special assessment', fee: 'Fee', amenity_fee: 'Amenity fee', other: 'Invoice' };
   return (
     <Card aria-label="Invoices" id="invoices">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-baseline gap-3"><h2 className="m-0 text-lg font-medium text-ux2-ink">Invoices</h2><span className="text-[13px] text-ux2-muted">{thisMonth.length} this month · every charge to a unit is recorded here, one row per charge</span></div>
+        <div className="flex flex-wrap items-baseline gap-3"><h2 className="m-0 text-lg font-medium text-ux2-ink">Invoices</h2><span className="text-[13px] text-ux2-muted">{thisMonth.length} this month · every charge to a unit, and every invoice to a vendor or outside party, one row each</span></div>
         <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
           <PillTabs size="filter" surface="white" aria-label="Filter invoices" value={filter} onChange={setFilter} tabs={[{ id: 'all', label: `All · ${counts.all}` }, { id: 'open', label: `Open · ${counts.open}` }, { id: 'paid', label: `Paid · ${counts.paid}` }, { id: 'dues', label: `Dues · ${counts.dues}` }, { id: 'fees', label: `Fees and charges · ${counts.fees}` }]} />
           <Button size="sm" className="h-9" onClick={() => setCreating(true)}>New invoice</Button>
@@ -327,12 +371,12 @@ function InvoicesCard({ snap, onLedger, creating, setCreating, charge }: { snap:
       <ChargeNoticeLine notice={charge.notice} onDismiss={charge.clear} />
       {rows.length === 0 ? <Inner className="text-sm text-ux2-muted">No invoices here.</Inner> : (
         <Table>
-          <thead><tr><Th>Invoice</Th><Th>Unit</Th><Th>What for</Th><Th>Issued</Th><Th>Due</Th><Th num>Amount</Th><Th>Status</Th><Th aria-label="Actions" /></tr></thead>
+          <thead><tr><Th>Invoice</Th><Th>Billed to</Th><Th>What for</Th><Th>Issued</Th><Th>Due</Th><Th num>Amount</Th><Th>Status</Th><Th aria-label="Actions" /></tr></thead>
           <tbody>
             {shown.map(i => (
               <tr key={i.id}>
                 <Td className="font-semibold">{i.id}</Td>
-                <Td>{i.unitNumber}{owner(i.unitNumber) ? <span className="text-ux2-muted"> · {owner(i.unitNumber)}</span> : null}</Td>
+                <Td>{i.unitNumber ? <>{i.unitNumber}{owner(i.unitNumber) ? <span className="text-ux2-muted"> · {owner(i.unitNumber)}</span> : null}</> : <>{i.payerName || 'Outside party'}<span className="text-ux2-muted"> · not a unit</span></>}</Td>
                 <Td>{typeLabel[i.type]}<span className="text-ux2-muted"> · {i.description}</span></Td>
                 <Td className="whitespace-nowrap text-ux2-muted">{dayLabel(i.createdDate)}</Td>
                 <Td className="whitespace-nowrap text-ux2-muted">{i.dueDate ? dayLabel(i.dueDate) : '–'}</Td>
@@ -341,7 +385,7 @@ function InvoicesCard({ snap, onLedger, creating, setCreating, charge }: { snap:
                 <Td num>
                   <RowMenu label={`More for ${i.id}`} items={[
                     ...(i.status !== 'paid' ? [{ label: 'Email this invoice', onSelect: () => charge.resend(i) }, { label: 'Record a payment in full', onSelect: () => payUnitInvoice(i.id, 'check') }, { label: 'Cancel this charge', onSelect: () => voidUnitInvoice(i.id, 'Cancelled from the invoice register') }] : []),
-                    { label: 'Open the unit ledger', onSelect: onLedger },
+                    ...(i.unitNumber ? [{ label: 'Open the unit ledger', onSelect: onLedger }] : []),
                   ]} />
                 </Td>
               </tr>
@@ -349,7 +393,7 @@ function InvoicesCard({ snap, onLedger, creating, setCreating, charge }: { snap:
           </tbody>
         </Table>
       )}
-      <Why>Dues invoices are created by the billing run on the 1st, due on the {ordinal(snap.hoaDueDay)}; fees, special assessments, repair charges and amenity bookings are created here or by their runbook. Every charge raises the unit's balance; a payment from the unit ledger settles dues first, then special assessments, then fees, oldest first. Cancelling a charge reverses it in the ledger; a paid charge is refunded under Online payments.</Why>
+      <Why>Dues invoices are created by the billing run on the 1st, due on the {ordinal(snap.hoaDueDay)}; fees, special assessments, repair charges and amenity bookings are created here or by their runbook. Every charge raises the unit's balance; a payment from the unit ledger settles dues first, then special assessments, then fees, oldest first. An invoice to a vendor or outside party is on no unit: it is owed under Other Receivables and paid from the link in its email. Cancelling a charge reverses it in the ledger; a paid charge is refunded under Online payments.</Why>
       {rows.length > 8 && <Button size="sm" variant="ghost" className="self-start" onClick={() => setAll(v => !v)}>{all ? 'Show fewer' : `Show the other ${rows.length - 8}`}</Button>}
     </Card>
   );

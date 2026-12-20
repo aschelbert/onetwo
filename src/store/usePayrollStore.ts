@@ -356,7 +356,7 @@ export const usePayrollStore = create<PayrollState>()(persist((set, get) => ({
     if (paymentMethod === 'stripe' && member.stripeAccountId && member.stripeOnboardingComplete && supabase) {
       try {
         const { data, error } = await supabase.functions.invoke('staff-payment', {
-          body: {
+          body: { tenantId: getActiveTenantId(),
             action: 'process_payment',
             stripeAccountId: member.stripeAccountId,
             amount: pr.netPay,

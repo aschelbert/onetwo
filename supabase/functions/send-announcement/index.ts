@@ -2,6 +2,7 @@
 // Sends an announcement email to all residents/owners in the building
 // Called by board members when posting an announcement with "also send via email" checked
 import { EMAIL_NOT_CONFIGURED, emailConfigured, sendEmail } from "../_shared/email.ts";
+import { callerMembership } from "../_shared/supabaseRest.ts";
 
 const SB_URL = Deno.env.get("SUPABASE_URL") || "";
 const SB_ANON = Deno.env.get("SUPABASE_ANON_KEY") || "";
@@ -96,12 +97,8 @@ Deno.serve(async (req) => {
     const user = await userRes.json();
 
     // Verify caller is a board member and get tenant
-    const tuRes = await fetch(
-      `${SB_URL}/rest/v1/tenant_users?user_id=eq.${user.id}&select=tenant_id,role`,
-      { headers: { "apikey": SB_SERVICE_KEY, "Authorization": `Bearer ${SB_SERVICE_KEY}`, "Accept": "application/json" } }
-    );
-    const tuList = await tuRes.json();
-    const tu = tuList?.[0];
+    const body = await req.json().catch(() => ({}));
+    const tu = await callerMembership(user.id, body.tenantId);
     if (!tu || (tu.role !== "board_member" && tu.role !== "property_manager")) {
       return new Response(JSON.stringify({ error: "Only board members and property managers can send announcement emails" }), {
         status: 403, headers: { ...cors, "Content-Type": "application/json" },
@@ -116,7 +113,6 @@ Deno.serve(async (req) => {
     const tenant = await tRes.json();
     const buildingName = tenant?.name || "Your HOA";
 
-    const body = await req.json();
     const { title, announcementBody, category, postedBy, recipients } = body;
 
     if (!title || !announcementBody) {
