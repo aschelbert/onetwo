@@ -99,4 +99,12 @@ describe('calendar agenda', () => {
     expect(nov.days.find(d => d.date === '2026-11-13')!.items[0].title).toBe('Board meeting');
     expect(weekdayLabel('2026-11-13')).toBe('Fri');
   });
+  it('lists a dispute step only when it is handed one, as a board deadline that is the viewer\'s own', () => {
+    expect(buildAgenda(sources()).some(i => i.id.startsWith('dispute:'))).toBe(false);
+    const src = sources({ disputes: [{ id: 'd1', title: 'Unit 4B disputes the late fee', next: "Hear Dana's side", due: '2020-01-01' }] });
+    const item = buildAgenda(src).find(i => i.id === 'dispute:d1')!;
+    // A step already past due sits on today.
+    expect(item).toMatchObject({ date: src.today, title: "Dispute: Hear Dana's side", detail: 'Unit 4B disputes the late fee', kind: 'deadline', audience: 'board', mine: true, path: '/boardroom?view=dispute:d1' });
+    expect(buildAgenda({ ...src, viewer: { ...src.viewer, role: 'RESIDENT' } }).some(i => i.id.startsWith('dispute:'))).toBe(false);
+  });
 });

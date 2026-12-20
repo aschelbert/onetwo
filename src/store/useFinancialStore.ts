@@ -16,6 +16,7 @@ import { defaultChartOfAccounts, seedBudgetCategories, seedReserveItems, seedCha
 import { generateLocalId } from '@/lib/generateId';
 import { trackInvoiceSave } from '@/lib/services/invoicing';
 import { useBuildingStore } from '@/store/useBuildingStore';
+import { feePausedFor } from './useDisputesStore';
 
 // ─── GL Filter state ─────────────────────────────────
 interface GLFilter {
@@ -1427,7 +1428,8 @@ export const useFinancialStore = create<FinancialState>()(persist((set, get) => 
   runLateFees: (today = todayIso()) => {
     const s = get();
     if (!s.lateFeeEnabled || !(s.lateFeeAmount > 0)) return 0;
-    const due = lateFeesDue(today, s.unitInvoices, s.lateFeeGraceDays);
+    // A charge in an open dispute waits: no late fee on it until the dispute closes.
+    const due = lateFeesDue(today, s.unitInvoices, s.lateFeeGraceDays).filter(inv => !feePausedFor(inv.unitNumber, inv.id));
     for (const inv of due) {
       get().imposeLateFee(inv.unitNumber, s.lateFeeAmount, `Late fee · ${inv.description.replace(/^Dues · /, '')}`, { forInvoiceId: inv.id, date: today, dueDate: today });
     }

@@ -11,6 +11,7 @@
  */
 import { useIssuesStore } from '@/store/useIssuesStore';
 import { useFinancialStore } from '@/store/useFinancialStore';
+import { feePausedFor } from '@/store/useDisputesStore';
 import { addDays } from '@/lib/billingCycle';
 import { fmt } from '@/lib/formatters';
 import type { CaseTrackerCase } from '@/types/issues';
@@ -77,6 +78,8 @@ export function runCollections(today: string = todayIso()): CollectionsRun {
       if (openCollectionsCase(issues.cases, u.number)) continue;
       const inv = overdueInvoice(u.number, fin.unitInvoices, today);
       if (!inv) continue;
+      // A charge in an open dispute does not go to collections.
+      if (feePausedFor(u.number, inv.id)) continue;
       const owed = fin.unitInvoices.filter(i => i.unitNumber === u.number && owedInvoice(i)).reduce((t, i) => t + unpaid(i), 0);
       const days = daysBetween(inv.dueDate, today);
       const id = useIssuesStore.getState().createCase({
