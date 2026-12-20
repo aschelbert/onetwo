@@ -76,8 +76,8 @@ const defaultTenant: TenantInfo = {
   id: 'demo', name: 'Sunny Acres Condominium', subdomain: 'demo',
   // The demo building has Recess on, so it can be tried: slowing a heated agenda item in a running meeting.
   // It also has disputes on, for the board and for owners, so the whole path can be tried: flag one on an
-  // action, confirm what was heard, sign the agreement, and use the coach.
-  // Mediation is on too: flag a dispute between two owners, and each owner answers from My Unit.
+  // action, confirm what was heard, sign the agreement, and use the coach. Mediation between two owners is
+  // on too. It is held in memory there, so the sealing is the screen's alone.
   status: 'active', tier: 'facilities', pmSeat: true, features: { ...TIER_FEATURES.facilities, recess: true, disputes: true, disputesOwner: true, mediation: true },
   address: { street: '1234 Constitution Avenue NW', city: 'Washington', state: 'District of Columbia', zip: '20001' },
   totalUnits: 50, isDemo: true, onboarding: defaultOnboarding,
