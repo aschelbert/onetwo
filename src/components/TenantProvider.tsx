@@ -244,6 +244,7 @@ export default function TenantProvider({ children }: { children: React.ReactNode
           communityPortal: feat.community_portal,
           vendorManagement: feat.vendor_management,
           reserveStudyTools: feat.reserve_study_tools,
+          mediation: !!feat.mediation,
         } : {},
         address: {
           street: addr.street || '',
@@ -415,6 +416,7 @@ export default function TenantProvider({ children }: { children: React.ReactNode
             communityPortal: feat.community_portal,
             vendorManagement: feat.vendor_management,
             reserveStudyTools: feat.reserve_study_tools,
+            mediation: !!feat.mediation,
           } : {},
           address: {
             street: addr.street || '',
