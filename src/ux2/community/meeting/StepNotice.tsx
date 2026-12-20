@@ -85,12 +85,12 @@ export default function StepNotice({ ctx, onNext }: { ctx: MeetingCtx; onNext: (
     return (
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
         <Card tone="white" aria-label="Send the notice and ballots" className="gap-3 border-ux2-navy">
-          <div className="flex flex-wrap items-center justify-between gap-2"><SectionLabel className="!text-ux2-navy">Send the notice and ballots</SectionLabel><Chip tone={ctx.row.noticeOverdue ? 'red' : 'amber'}>Due {dayLabel(noticeDue)} · 10 days ahead</Chip></div>
+          <div className="flex flex-wrap items-center justify-between gap-2"><SectionLabel className="!text-ux2-navy">Send the notice and ballots</SectionLabel><Chip tone={ctx.row.noticeOverdue ? 'red' : 'amber'}>Due {dayLabel(noticeDue)} · {ctx.row.noticeDays} days ahead</Chip></div>
           <div className="text-[13px] font-semibold text-ux2-ink">How it reaches {units.length} units</div>
           {([
             ['app', 'In the app', `${reach.app} units`, 'Pinned on Community and on each owner’s Home, with the ballot to vote online'],
             ['email', 'Email', `${reach.email} units`, 'The notice and agenda, with a link to read and vote'],
-            ['mail', 'Mail', `${reach.mail} unit${reach.mail === 1 ? '' : 's'}${reach.mail ? ` · about $${mailCost.toFixed(2)}` : ''}`, mailSettings.mailConnected ? `The units without an email${reach.mail ? ` (${reach.mailUnits.slice(0, 6).join(', ')}${reach.mailUnits.length > 6 ? '…' : ''})` : ''}, printed and mailed through the building’s mail account` : 'The building’s mail account isn’t connected; connect it under Building › Settings › Mailing to mail the units without an email'],
+            ['mail', 'Mail', `${reach.mail} unit${reach.mail === 1 ? '' : 's'}${reach.mail ? ` · about $${mailCost.toFixed(2)}` : ''}`, mailSettings.mailConnected ? `The units without an email${reach.mail ? ` (${reach.mailUnits.slice(0, 6).join(', ')}${reach.mailUnits.length > 6 ? '…' : ''})` : ''}, ${mailSettings.mailProvider === 'self' ? 'made ready for the building to print and post' : 'printed and mailed through the building’s mail account'}` : 'The building hasn’t chosen how its letters go out; choose under Funds › Accounts and ledger › Bank & Mail to mail the units without an email'],
           ] as [Channel, string, string, string][]).map(([k, label, count, note]) => (
             <label key={k} className={`flex cursor-pointer items-start gap-3 rounded-[14px] border bg-white px-3.5 py-3 ${channels[k] ? 'border-ux2-navy' : 'border-ux2-line'}`}>
               <input type="checkbox" checked={channels[k]} disabled={k === 'mail' && reach.mail === 0} onChange={e => setChannels(c => ({ ...c, [k]: e.target.checked }))} className="mt-1" />

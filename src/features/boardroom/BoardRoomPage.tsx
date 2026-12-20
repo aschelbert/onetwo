@@ -8,7 +8,7 @@ import { useIssuesStore } from '@/store/useIssuesStore';
 import { useElectionStore } from '@/store/useElectionStore';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useLetterStore } from '@/store/useLetterStore';
-import { supabase } from '@/lib/supabase';
+import { supabase, getActiveTenantId } from '@/lib/supabase';
 import { refreshComplianceRequirements, type ComplianceCategory } from '@/lib/complianceRefresh';
 import VotingPage from '@/features/elections/ElectionsPage';
 import IssuesPage from '@/features/issues/IssuesPage';
@@ -152,7 +152,7 @@ export default function BoardRoomPage({ embedded, tab: forcedTab }: { embedded?:
       const res = await fetch(`${sbUrl}/functions/v1/send-meeting-notice`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': session ? `Bearer ${session.access_token}` : `Bearer ${sbKey}`, 'apikey': sbKey },
-        body: JSON.stringify({ title: meeting.title, date: meeting.date, time: meeting.time, location: meeting.location, virtualLink: meeting.virtualLink, agenda: meeting.agenda, recipients }),
+        body: JSON.stringify({ tenantId: getActiveTenantId(), title: meeting.title, date: meeting.date, time: meeting.time, location: meeting.location, virtualLink: meeting.virtualLink, agenda: meeting.agenda, recipients }),
       });
       if (res.ok) {
         const data = await res.json();
@@ -1065,7 +1065,7 @@ export default function BoardRoomPage({ embedded, tab: forcedTab }: { embedded?:
                   'Authorization': session ? `Bearer ${session.access_token}` : `Bearer ${sbKey}`,
                   'apikey': sbKey,
                 },
-                body: JSON.stringify({
+                body: JSON.stringify({ tenantId: getActiveTenantId(),
                   title: f('annTitle'),
                   announcementBody: f('annBody'),
                   category: f('annCategory') || 'general',

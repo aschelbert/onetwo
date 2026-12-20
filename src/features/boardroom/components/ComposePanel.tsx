@@ -5,7 +5,7 @@ import { useFinancialStore } from '@/store/useFinancialStore';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useMailStore, resolveSender } from '@/store/useMailStore';
 import { useCommunicationsStore } from '@/store/useCommunicationsStore';
-import { ESTIMATE_NOTE, formatDeliveryMethod, mailProviderLabel, pricingFor } from '@/types/mail';
+import { ESTIMATE_NOTE, formatDeliveryMethod, postageNote, pricingFor } from '@/types/mail';
 import type { MailDeliveryMethod } from '@/types/mail';
 import type { LetterTemplate } from '@/lib/services/letterEngine';
 import type { ComposePanelContext, DeliveryChannel, AnnouncementPriority } from '@/types/communication';
@@ -115,7 +115,6 @@ export default function ComposePanel({ context, onClose, onSent }: ComposePanelP
 
   // ── Cost calculation ──────────────────────────────────────
   const PRICING = pricingFor(mailingSettings.mailProvider);
-  const vendor = mailProviderLabel(mailingSettings);
   const mailPriceCents = PRICING[mailMethod] || 0;
   const mailLetterCount = scope === 'community' ? units.length : 1;
   const estimatedPageCount = Math.max(1, Math.ceil((body || '').length / 2800));
@@ -590,8 +589,8 @@ export default function ComposePanel({ context, onClose, onSent }: ComposePanelP
                 </div>
                 <p className="text-[10px] text-ink-400 mt-1">
                   {mailingSettings.mailConnected && mailingSettings.mailProvider
-                    ? `${ESTIMATE_NOTE} Billed to ${sender.name}'s ${vendor} account.`
-                    : `${ESTIMATE_NOTE} The building's mail account isn't connected yet (Settings → Mailing).`}
+                    ? postageNote(mailingSettings, sender.name)
+                    : `${ESTIMATE_NOTE} The building hasn't chosen how its letters go out yet (Settings → Mailing).`}
                 </p>
               </div>
             ) : (
@@ -761,8 +760,8 @@ export default function ComposePanel({ context, onClose, onSent }: ComposePanelP
                   </div>
                   <p className="text-[10px] text-ink-400 mt-1">
                     {mailingSettings.mailConnected && mailingSettings.mailProvider
-                      ? `${ESTIMATE_NOTE} Billed to ${sender.name}'s ${vendor} account.`
-                      : `${ESTIMATE_NOTE} The building's mail account isn't connected yet (Settings → Mailing).`}
+                      ? postageNote(mailingSettings, sender.name)
+                      : `${ESTIMATE_NOTE} The building hasn't chosen how its letters go out yet (Settings → Mailing).`}
                   </p>
                 </div>
               ) : (

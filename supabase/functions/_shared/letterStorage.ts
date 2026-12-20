@@ -9,6 +9,9 @@ export const LETTERS_BUCKET = "mail-letters";
 /** Long enough for the vendor to fetch it and for a cancelled letter to be re-queued. */
 const SIGNED_URL_SECONDS = 7 * 24 * 3600;
 
+/** The folder, under the building's own, that holds the letters it prints and posts itself. */
+export const PRINT_PACKS = "print-packs";
+
 /** Letters older than this are no longer fetchable by their signed URL and can go. */
 const KEEP_DAYS = 8;
 
@@ -26,6 +29,8 @@ export async function pruneOldLetters(tenantId: string): Promise<number> {
     if (!months.ok) return 0;
     const stale: string[] = [];
     for (const m of (await months.json()) as { name: string }[]) {
+      // Print packs are the building's copy of a letter it posts itself: they are kept.
+      if (m.name === PRINT_PACKS) continue;
       const files = await fetch(`${SB_URL}/storage/v1/object/list/${LETTERS_BUCKET}`, { method: "POST", headers, body: JSON.stringify({ prefix: `${tenantId}/${m.name}/`, limit: 500 }) });
       if (!files.ok) continue;
       for (const f of (await files.json()) as { name: string; created_at?: string }[]) {
@@ -62,4 +67,34 @@ export async function storeLetterPdf(tenantId: string, bytes: Uint8Array, fileNa
   const { signedURL } = await sign.json() as { signedURL: string };
   const signedUrl = signedURL.startsWith("http") ? signedURL : `${SB_URL}/storage/v1${signedURL.startsWith("/") ? "" : "/"}${signedURL}`;
   return { path, signedUrl };
+}
+
+const serviceHeaders = () => ({ "apikey": SB_SERVICE_KEY, "Authorization": `Bearer ${SB_SERVICE_KEY}` });
+
+/** Where a building's print pack for one letter is kept. */
+export const printPackPath = (tenantId: string, recordId: string): string => `${tenantId}/${PRINT_PACKS}/${recordId}.pdf`;
+
+/** Keep the letter a building will print and post itself. Unlike a vendor's copy, it is not pruned. */
+export async function storePrintPack(tenantId: string, recordId: string, bytes: Uint8Array): Promise<string> {
+  const path = printPackPath(tenantId, recordId);
+  const up = await fetch(`${SB_URL}/storage/v1/object/${LETTERS_BUCKET}/${path}`, {
+    method: "POST",
+    headers: { ...serviceHeaders(), "Content-Type": "application/pdf", "x-upsert": "true" },
+    body: bytes as BodyInit,
+  });
+  if (!up.ok) throw new Error(`Could not store the letter PDF (${up.status}): ${(await up.text()).slice(0, 200)}`);
+  return path;
+}
+
+/** A link to a stored letter that stops working after `seconds`. */
+export async function signLetterUrl(path: string, seconds: number, downloadAs?: string): Promise<string> {
+  const sign = await fetch(`${SB_URL}/storage/v1/object/sign/${LETTERS_BUCKET}/${path}`, {
+    method: "POST",
+    headers: { ...serviceHeaders(), "Content-Type": "application/json" },
+    body: JSON.stringify({ expiresIn: seconds }),
+  });
+  if (!sign.ok) throw new Error(`Could not sign the letter URL (${sign.status}): ${(await sign.text()).slice(0, 200)}`);
+  const { signedURL } = await sign.json() as { signedURL: string };
+  const url = signedURL.startsWith("http") ? signedURL : `${SB_URL}/storage/v1${signedURL.startsWith("/") ? "" : "/"}${signedURL}`;
+  return downloadAs ? `${url}${url.includes("?") ? "&" : "?"}download=${encodeURIComponent(downloadAs)}` : url;
 }

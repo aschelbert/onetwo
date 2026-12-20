@@ -20,6 +20,10 @@ import { useVendorTrackerStore } from '@/store/useVendorTrackerStore';
 import { useSpendingStore } from '@/store/useSpendingStore';
 import { useLetterStore } from '@/store/useLetterStore';
 import { usePropertyLogStore } from '@/store/usePropertyLogStore';
+import { useBuildingRecordsStore } from '@/store/useBuildingRecordsStore';
+import { useRegisterStore } from '@/store/useRegisterStore';
+import { useCapitalProjectsStore } from '@/store/useCapitalProjectsStore';
+import { useActionRecordsStore } from '@/store/useActionRecordsStore';
 import { useReportStore } from '@/store/useReportStore';
 import { useScorecardStore } from '@/store/useScorecardStore';
 import { usePayrollStore } from '@/store/usePayrollStore';
@@ -70,7 +74,11 @@ const defaultOnboarding: OnboardingState = {
 
 const defaultTenant: TenantInfo = {
   id: 'demo', name: 'Sunny Acres Condominium', subdomain: 'demo',
-  status: 'active', tier: 'facilities', pmSeat: true, features: { ...TIER_FEATURES.facilities },
+  // The demo building has Recess on, so it can be tried: slowing a heated agenda item in a running meeting.
+  // It also has disputes on, for the board and for owners, so the whole path can be tried: flag one on an
+  // action, confirm what was heard, sign the agreement, and use the coach. Mediation between two owners is
+  // on too. It is held in memory there, so the sealing is the screen's alone.
+  status: 'active', tier: 'facilities', pmSeat: true, features: { ...TIER_FEATURES.facilities, recess: true, disputes: true, disputesOwner: true, mediation: true },
   address: { street: '1234 Constitution Avenue NW', city: 'Washington', state: 'District of Columbia', zip: '20001' },
   totalUnits: 50, isDemo: true, onboarding: defaultOnboarding,
 };
@@ -103,6 +111,10 @@ function loadTenantStores(tenantId: string) {
     useSpendingStore.getState().loadFromDb(tenantId),
     useLetterStore.getState().loadFromDb(tenantId),
     usePropertyLogStore.getState().loadFromDb(tenantId),
+    useBuildingRecordsStore.getState().loadFromDb(tenantId),
+    useRegisterStore.getState().loadFromDb(tenantId),
+    useCapitalProjectsStore.getState().loadFromDb(tenantId),
+    useActionRecordsStore.getState().loadFromDb(tenantId),
     useReportStore.getState().loadFromDb(tenantId),
     useScorecardStore.getState().loadFromDb(tenantId),
     usePayrollStore.getState().loadFromDb(tenantId),
@@ -236,6 +248,13 @@ export default function TenantProvider({ children }: { children: React.ReactNode
           communityPortal: feat.community_portal,
           vendorManagement: feat.vendor_management,
           reserveStudyTools: feat.reserve_study_tools,
+          // Common Ground. Off unless the building's row says otherwise.
+          disputes: feat.disputes === true,
+          disputesOwner: feat.disputes_owner === true,
+          // Recess. Off unless the building's row says otherwise.
+          recess: feat.recess === true,
+          // Mediation between two owners (The Table). Off unless the building's row says otherwise.
+          mediation: feat.mediation === true,
         } : {},
         address: {
           street: addr.street || '',
@@ -407,6 +426,13 @@ export default function TenantProvider({ children }: { children: React.ReactNode
             communityPortal: feat.community_portal,
             vendorManagement: feat.vendor_management,
             reserveStudyTools: feat.reserve_study_tools,
+            // Common Ground. Off unless the building's row says otherwise.
+            disputes: feat.disputes === true,
+            disputesOwner: feat.disputes_owner === true,
+            // Recess. Off unless the building's row says otherwise.
+            recess: feat.recess === true,
+            // Mediation between two owners (The Table). Off unless the building's row says otherwise.
+            mediation: feat.mediation === true,
           } : {},
           address: {
             street: addr.street || '',

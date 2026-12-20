@@ -10,9 +10,13 @@ import { persist } from 'zustand/middleware';
 import { isBackendEnabled, getActiveTenantId } from '@/lib/supabase';
 import * as meetingsSvc from '@/lib/services/meetings';
 import type { AgendaAttachment, Ballot, UnitAttendance } from '@/ux2/community/meetingRecord';
+import type { ItemFloor } from '@/ux2/community/floor/types';
 
-interface PrivateRecord { attachments: AgendaAttachment[]; attendance: UnitAttendance[] }
-const EMPTY: PrivateRecord = { attachments: [], attendance: [] };
+interface PrivateRecord { attachments: AgendaAttachment[]; attendance: UnitAttendance[]; floor: Record<string, ItemFloor> }
+const EMPTY: PrivateRecord = { attachments: [], attendance: [], floor: {} };
+
+/** A change to one item's floor record: the whole record to slow it, or some of its fields after that. */
+export type FloorPatch = Partial<ItemFloor> | ((cur: ItemFloor | undefined) => Partial<ItemFloor>);
 
 /** Why a ballot didn't go in, in plain words. */
 export function ballotError(code: string): string {
@@ -33,6 +37,8 @@ interface MeetingRecordState {
   privateOf: (meetingId: string) => PrivateRecord;
   setPrivateAttachments: (meetingId: string, attachments: AgendaAttachment[]) => void;
   setAttendance: (meetingId: string, attendance: UnitAttendance[]) => void;
+  /** Slows an agenda item, or changes the record of one already slowed. Board only; nothing about the argument goes in it. */
+  setFloor: (meetingId: string, itemId: string, patch: FloorPatch) => void;
   loadBallots: (meetingId: string) => Promise<void>;
   /** Returns an error in plain words, or null when it went in. */
   castBallot: (b: Omit<Ballot, 'castAt'>) => Promise<string | null>;
@@ -63,6 +69,15 @@ export const useMeetingRecordStore = create<MeetingRecordState>()(persist((set, 
   },
   setAttendance: (meetingId, attendance) => {
     set(s => ({ privateByMeeting: { ...s.privateByMeeting, [meetingId]: { ...(s.privateByMeeting[meetingId] ?? EMPTY), attendance } } }));
+    savePrivate(meetingId);
+  },
+  setFloor: (meetingId, itemId, patch) => {
+    set(s => {
+      const rec = s.privateByMeeting[meetingId] ?? EMPTY;
+      const cur = rec.floor?.[itemId];
+      const next = { ...cur, ...(typeof patch === 'function' ? patch(cur) : patch) } as ItemFloor;
+      return { privateByMeeting: { ...s.privateByMeeting, [meetingId]: { ...rec, floor: { ...(rec.floor ?? {}), [itemId]: next } } } };
+    });
     savePrivate(meetingId);
   },
 

@@ -7,7 +7,7 @@
  * backend has a home for them, under one key so both screens agree.
  */
 import { useEffect, useState } from 'react';
-import { supabase } from '@/lib/supabase';
+import { supabase, getActiveTenantId } from '@/lib/supabase';
 import { useFinancialStore } from '@/store/useFinancialStore';
 
 export const PREFS_KEY = 'onetwo-ux2-payments-prefs';
@@ -51,7 +51,7 @@ export interface ConnectResult { stripeConnectId?: string; onboardingComplete?: 
  */
 export async function connectStripe(action: 'create' | 'check_status', buildingName: string, returnUrl = window.location.href): Promise<ConnectResult> {
   if (!supabase) throw new Error('Connecting Stripe needs the live backend; the demo building shows the flow only.');
-  const { data, error } = await supabase.functions.invoke('connect-stripe-account', { body: action === 'create' ? { action, buildingName, returnUrl } : { action, returnUrl } });
+  const { data, error } = await supabase.functions.invoke('connect-stripe-account', { body: action === 'create' ? { tenantId: getActiveTenantId(), action, buildingName, returnUrl } : { tenantId: getActiveTenantId(), action, returnUrl } });
   if (error) throw error;
   const r = (data ?? {}) as ConnectResult & { error?: string };
   if (r.error) throw new Error(r.error);

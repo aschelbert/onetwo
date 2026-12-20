@@ -74,6 +74,7 @@ export async function fetchCases(tenantId: string): Promise<CaseTrackerCase[] | 
     ...(row.source && { source: row.source as string }),
     ...(row.source_id && { sourceId: row.source_id as string }),
     ...(row.completed_at && { completedAt: row.completed_at as string }),
+    ...(row.hold_reason && { holdReason: row.hold_reason as string }),
   }));
 }
 
@@ -165,6 +166,11 @@ export async function updateCase(id: string, updates: Partial<CaseTrackerCase>):
   if (updates.source !== undefined) row.source = updates.source || null;
   if (updates.sourceId !== undefined) row.source_id = updates.sourceId || null;
   if (updates.completedAt !== undefined) row.completed_at = updates.completedAt || null;
+  // Why an action is on hold is saved on its own, so the status still saves if this write fails.
+  if ('holdReason' in updates) {
+    const { error: holdError } = await supabase.from('cases').update({ hold_reason: updates.holdReason || null }).eq('id', id);
+    if (holdError) logDbError('updateCase hold reason error:', holdError);
+  }
   if (Object.keys(row).length === 0) return true;
   const { error } = await supabase.from('cases').update(row).eq('id', id);
   if (error) { logDbError('updateCase error:', error); return false; }

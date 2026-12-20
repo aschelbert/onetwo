@@ -12,7 +12,7 @@ import FundsPage from '@/ux2/funds/FundsPage';
 import PayPage from '@/ux2/funds/PayPage';
 import CommunityModule from '@/ux2/community/CommunityModule';
 import MeModule from '@/ux2/me/MeModule';
-import { BoardRoomRoute, BuildingRedirect, BuildingRoute, IssuesRoute, RedirectKeepQuery } from '@/ux2/shell/routes';
+import { BoardRoomRoute, BuildingRedirect, BuildingRoute, IssuesRoute, RecordsModule, RedirectKeepQuery } from '@/ux2/shell/routes';
 import AuthPage from '@/features/auth/AuthPage';
 import PlatformAdminPage from '@/features/admin/PlatformAdminPage';
 import VotingPage from '@/features/elections/ElectionsPage';
@@ -23,6 +23,7 @@ import PortfolioShell from '@/components/layout/PortfolioShell';
 import PortfolioDashboardPage from '@/features/portfolio/PortfolioDashboardPage';
 import ResetPasswordPage from '@/features/auth/ResetPasswordPage';
 import UnsubscribePage from '@/features/auth/UnsubscribePage';
+import InvoicePaidPage from '@/features/auth/InvoicePaidPage';
 import ConfirmEmailPage from '@/features/auth/ConfirmEmailPage';
 import { hasSessionHandoff, isTenantHost } from '@/lib/tenantHost';
 import { fetchMemberships, needsBuildingChoice, pickMembership } from '@/lib/tenantMembership';
@@ -237,6 +238,7 @@ export default function App() {
         <Route path="/login" element={<LoginRoute />} />
         <Route path="/reset-password" element={<ResetPasswordPage />} />
         <Route path="/unsubscribe" element={<UnsubscribePage />} />
+        <Route path="/invoice-paid" element={<InvoicePaidPage />} />
         <Route path="/confirm-email" element={<ConfirmEmailPage />} />
 
         {/* Admin console — own layout (sidebar nav), outside AppShell */}
@@ -257,6 +259,7 @@ export default function App() {
           <Route path="/funds" element={<ErrorBoundary fallbackLevel="page"><FundsPage /></ErrorBoundary>} />
           <Route path="/financial" element={<RedirectKeepQuery to="/funds" />} />
           <Route path="/building" element={<ErrorBoundary fallbackLevel="page"><BuildingRoute /></ErrorBoundary>} />
+          <Route path="/records" element={<ErrorBoundary fallbackLevel="page"><RecordsModule /></ErrorBoundary>} />
           <Route path="/archives" element={<BuildingRedirect defaultTab="archives" />} />
           <Route path="/association-team" element={<BuildingRedirect defaultTab="property-log" />} />
           <Route path="/property-log" element={<Navigate to="/community?tab=log" replace />} />

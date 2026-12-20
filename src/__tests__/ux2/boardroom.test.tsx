@@ -33,6 +33,7 @@ function renderAt(path: string) {
         <Route path="/issues" element={<IssuesRoute />} />
         <Route path="/cases" element={<RedirectKeepQuery to="/issues" />} />
         <Route path="/building" element={<div data-testid="building">building</div>} />
+        <Route path="/records" element={<div data-testid="records">records</div>} />
         <Route path="/community" element={<div data-testid="community">community</div>} />
         <Route path="*" element={<div data-testid="elsewhere">elsewhere</div>} />
       </Routes>
@@ -51,7 +52,7 @@ describe('Board Room', () => {
     renderAt('/boardroom');
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Board Room');
     const nav = screen.getByRole('navigation', { name: 'Board Room sections' });
-    expect(within(nav).getAllByRole('button').map(b => (b.textContent ?? '').replace(/(\d+ open|\d+ drafts?|\d+)$/, '').trim())).toEqual(['Current Actions', 'Inbox', 'Runbooks', 'Outbox', 'Tasks', 'Intercom']);
+    expect(within(nav).getAllByRole('button').map(b => (b.textContent ?? '').replace(/(\d+ open|\d+ drafts?|\d+)$/, '').trim())).toEqual(['Current Actions', 'Inbox', 'Register', 'Runbooks', 'Outbox', 'Tasks', 'Intercom']);
     const open = useIssuesStore.getState().cases.filter(c => c.status === 'open').length;
     expect(document.querySelectorAll('tr[data-case]').length).toBe(open);
   });
@@ -130,7 +131,7 @@ describe('Board Room', () => {
     expect(rows().every(r => r.querySelector('[data-used]')?.getAttribute('data-used') === '0')).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: /^Used · \d+$/ }));
     expect(rows().every(r => Number(r.querySelector('[data-used]')?.getAttribute('data-used')) > 0)).toBe(true);
-  });
+  }, 20000); // Renders the whole runbook table five times; a slow runner has gone past the 5s default.
 
   it('A situation with no runbook of its own opens with its steps, all by a person, and Take Action starts it', () => {
     renderAt('/boardroom?tab=runbooks&runbook=sit-fine-hearings');
@@ -160,15 +161,16 @@ describe('Board Room', () => {
   });
 
   it('A deep link opens a runbook; one that opens by hand lists its workflow steps and opens the wizard', () => {
-    renderAt('/boardroom?tab=runbooks&runbook=covenant-violation');
-    const detail = document.querySelector('[data-runbook-detail="covenant-violation"]') as HTMLElement;
+    // The elections runbook still opens by hand; covenant violations start themselves from the register now.
+    renderAt('/boardroom?tab=runbooks&runbook=elections');
+    const detail = document.querySelector('[data-runbook-detail="elections"]') as HTMLElement;
     expect(detail.textContent).toContain('Opens by hand today');
     expect(detail.querySelectorAll('li[data-step]').length).toBeGreaterThan(3);
     expect(detail.querySelectorAll('li[data-step][data-auto="1"]').length).toBe(0);
     const start = within(detail).queryByRole('button', { name: 'Take Action' });
     if (start) {
       fireEvent.click(start);
-      expect(screen.getByTestId('legacy-issues').textContent).toBe('enforcement/covenant-violations');
+      expect(screen.getByTestId('legacy-issues').textContent).toBe('governance/elections');
     }
   });
 
@@ -183,11 +185,11 @@ describe('Board Room', () => {
     expect(screen.getByRole('form', { name: 'New letter' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Sent · 0' }));
     expect(document.querySelector('[aria-label="Sent"]')).toBeTruthy();
-    // The Archive moved to Building; old Board Room archive links land there.
+    // The Archive moved to Records; old Board Room archive links land there.
     renderAt('/boardroom?tab=archive');
-    expect(screen.getAllByTestId('building').length).toBeGreaterThan(0);
+    expect(screen.getAllByTestId('records').length).toBeGreaterThan(0);
     renderAt('/boardroom?caseTab=archive');
-    expect(screen.getAllByTestId('building').length).toBeGreaterThan(1);
+    expect(screen.getAllByTestId('records').length).toBeGreaterThan(1);
   });
 
   it('Tasks and the Intercom mount the team tools with the Property Manager Seat, and are gone without it', () => {
@@ -200,7 +202,7 @@ describe('Board Room', () => {
     renderAt('/boardroom?tab=intercom');
     const navs = screen.getAllByRole('navigation', { name: 'Board Room sections' });
     const last = navs[navs.length - 1];
-    expect(within(last).getAllByRole('button').map(b => (b.textContent ?? '').replace(/(\d+ open|\d+ drafts?|\d+)$/, '').trim())).toEqual(['Current Actions', 'Inbox', 'Runbooks', 'Outbox']);
+    expect(within(last).getAllByRole('button').map(b => (b.textContent ?? '').replace(/(\d+ open|\d+ drafts?|\d+)$/, '').trim())).toEqual(['Current Actions', 'Inbox', 'Register', 'Runbooks', 'Outbox']);
     expect(screen.getAllByTestId('legacy-intercom').length).toBe(1);
   });
 

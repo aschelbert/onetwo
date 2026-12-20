@@ -32,7 +32,7 @@ const ROUTE = {
   reserves: '/funds?tab=planning&section=reserves',
   contracts: '/building?tab=contracts',
   insurance: '/building?tab=overview&section=insurance',
-  documents: '/building?tab=documents',
+  documents: '/records?tab=documents',
   meetings: '/community?tab=meetings',
   notices: '/community?tab=notices',
   units: '/funds?tab=income&section=ledger',
@@ -149,7 +149,7 @@ function CostsStep({ d, edit }: { d: BudgetDraft; edit: (fn: (d: BudgetDraft) =>
       <div className="flex flex-wrap gap-2">
         {open.length > 1 && open.every(c => c.lineId) && <Button size="sm" onClick={() => open.forEach(c => confirm(c.id))}>All {open.length} look right</Button>}
         <GoTo path={ROUTE.contracts}>Change a contract in Building › Contracts</GoTo>
-        <GoTo path={ROUTE.insurance}>Change a policy in Building › Insurance</GoTo>
+        <GoTo path={ROUTE.insurance}>Change a policy in Building › Overview › Insurance</GoTo>
       </div>
       <Why>A year is read from the contract or the premium on file ({'"$650/mo"'} is $7,800 a year). On-call vendors have no fixed price; their line in step 3 covers them.</Why>
     </>
@@ -196,9 +196,9 @@ function LinesStep({ d, edit }: { d: BudgetDraft; edit: (fn: (d: BudgetDraft) =>
                 const fresh = isNewLine(l);
                 return (
                   <tr key={l.id} data-line={l.id} className="border-t border-ux2-line">
-                    <td className="px-3 py-2 font-semibold text-ux2-ink">{l.name}{fresh && <span className="ml-1.5 align-middle"><Chip tone="ghost">New</Chip></span>}</td>
-                    <td className="px-3 py-2 text-right">{fresh ? <span className="text-ux2-muted">—</span> : usd(l.budgeted)}</td>
-                    <td className={cn('px-3 py-2 text-right', l.projected > l.budgeted && 'font-semibold text-ux2-red')}>{fresh ? <span className="text-ux2-muted">—</span> : usd(l.projected)}</td>
+                    <td className="px-3 py-2 font-semibold text-ux2-ink">{l.name}{fresh && <span className="ml-1.5 align-middle"><Chip tone="ghost">New</Chip></span>}{l.kind && <span className="ml-1.5 align-middle"><Chip tone="navy">{l.kind === 'capital' ? 'Capital' : 'From the loan register'}</Chip></span>}</td>
+                    <td className="px-3 py-2 text-right">{fresh || l.kind ? <span className="text-ux2-muted">—</span> : usd(l.budgeted)}</td>
+                    <td className={cn('px-3 py-2 text-right', l.projected > l.budgeted && 'font-semibold text-ux2-red')}>{fresh || l.kind ? <span className="text-ux2-muted">—</span> : usd(l.projected)}</td>
                     <td className="px-3 py-2">{l.suggested > 0 && <b className="font-semibold">{usd(l.suggested)}</b>}<span className="block max-w-[220px] text-xs text-ux2-muted">{l.why}</span></td>
                     <td className="px-3 py-2 text-right"><MoneyInput label={`${l.name} next year`} value={l.amount} onChange={n => setLine(l.id, { amount: n, reviewed: true })} /></td>
                     <td className="px-3 py-2 text-right">
@@ -509,13 +509,13 @@ function FileStep({ d, edit }: { d: BudgetDraft; edit: (fn: (d: BudgetDraft) => 
   return (
     <>
       <Explain title="Keep the record">
-        The adopted budget belongs with the association's records, where owners and buyers can read it. The app writes it from the draft (every line, the cushion, the reserves, each unit's dues) and files it under Building › Documents › Budgets.
+        The adopted budget belongs with the association's records, where owners and buyers can read it. The app writes it from the draft (every line, the cushion, the reserves, each unit's dues) and files it under Records › Documents › Budgets.
       </Explain>
       {d.filedAt ? <Done>Filed {dayLabel(d.filedAt)} under Budgets</Done> : (
         <div className="flex flex-wrap gap-2">
           <Button size="sm" disabled={busy || !d.adoptedAt} onClick={file}>{busy ? 'Filing…' : 'File the adopted budget'}</Button>
           <Button size="sm" variant="ghost" onClick={download}>Download a copy</Button>
-          <GoTo path={ROUTE.documents}>See Building › Documents</GoTo>
+          <GoTo path={ROUTE.documents}>See Records › Documents</GoTo>
         </div>
       )}
       {!d.adoptedAt && !d.filedAt && <Why>Filing waits for the board's vote (step 7); a copy can be downloaded any time.</Why>}

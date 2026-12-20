@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useFinancialStore } from '@/store/useFinancialStore';
 import { useBuildingStore } from '@/store/useBuildingStore';
-import { supabase } from '@/lib/supabase';
+import { supabase, getActiveTenantId } from '@/lib/supabase';
 import Modal from '@/components/ui/Modal';
 
 const fmt = (n: number) => '$' + n.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
@@ -34,7 +34,7 @@ export default function PaymentsManager() {
     }
     try {
       const { data, error } = await supabase.functions.invoke('connect-stripe-account', {
-        body: {
+        body: { tenantId: getActiveTenantId(),
           action: 'create',
           buildingName: building.name,
           returnUrl: window.location.href,
@@ -60,7 +60,7 @@ export default function PaymentsManager() {
     }
     try {
       const { data, error } = await supabase.functions.invoke('connect-stripe-account', {
-        body: {
+        body: { tenantId: getActiveTenantId(),
           action: 'check_status',
           returnUrl: window.location.href,
         },

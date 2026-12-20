@@ -58,6 +58,8 @@ export interface ProviderInfo {
   availableFrom?: string;
   /** How that day is named to the board. */
   availableFromLabel?: string;
+  /** Not open to new buildings at all for now; a building already on it keeps it. */
+  closed?: boolean;
 }
 
 export const PROVIDER_INFO: Record<MailProviderId, ProviderInfo> = {
@@ -78,25 +80,27 @@ export const PROVIDER_INFO: Record<MailProviderId, ProviderInfo> = {
     credentials: ["apiId", "apiKey"],
     needsPdfUrl: false,
     hasStatusApi: true,
-    // Midnight US Eastern on Dec 1, 2026. The app's pickers (src/types/mail.ts) open on the same day.
-    availableFrom: "2026-12-01T05:00:00Z",
-    availableFromLabel: "Dec 1, 2026",
+    // Closed to new buildings until LetterStream confirms each building can hold its own
+    // account. The app's pickers (src/types/mail.ts) show it the same way.
+    closed: true,
   },
 };
 
 /**
  * The delivery method a vendor will really use for the one that was asked for.
- * DocuPost's only return receipt is USPS's electronic one (requested from the
- * USPS tracking page once delivered); it has no mailed-back green card. So a
- * green-card request there is sent, and recorded, as the electronic receipt.
+ * Both vendors' only return receipt is USPS's electronic one; neither mails
+ * back a green card. So a green-card request is sent, and recorded, as the
+ * electronic receipt.
  */
 export function actualDeliveryMethod(provider: MailProviderId, method: DeliveryMethod): DeliveryMethod {
-  if (provider === "docupost" && method === "certified-return-receipt") return "certified-electronic-return-receipt";
+  // Neither vendor mails back a green card: LetterStream's certified mail carries the electronic receipt too.
+  if (method === "certified-return-receipt") return "certified-electronic-return-receipt";
   return method;
 }
 
 /** Whether a building can newly connect the vendor yet. */
 export function providerIsOpen(provider: MailProviderId, now: Date = new Date()): boolean {
+  if (PROVIDER_INFO[provider].closed) return false;
   const from = PROVIDER_INFO[provider].availableFrom;
   return !from || now.getTime() >= Date.parse(from);
 }
@@ -155,14 +159,14 @@ export async function submitLetter(provider: MailProviderId, c: Credentials, inp
     sender: input.sender,
     includeReturnEnvelope: input.includeReturnEnvelope,
   });
-  const normalized = job.status ? ls.normalizeStatus(job.status) : "awaiting-payment";
-  const status = normalized === "awaiting-payment" ? "awaiting-payment" : "submitted";
+  // LetterStream says so (-911) when it is holding the letter until the account is funded.
+  const status = job.status === "awaiting-payment" ? "awaiting-payment" : "submitted";
   return {
     jobId: job.jobId,
     status,
     message: status === "awaiting-payment"
       ? "Submitted to the building's LetterStream account. It mails once the building pays for it there, or at once if the account has a prepaid balance."
-      : `Submitted to the building's LetterStream account (${normalized}).`,
+      : "Accepted by LetterStream and paid from the building's prepaid balance.",
   };
 }
 

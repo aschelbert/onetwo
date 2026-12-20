@@ -47,6 +47,7 @@ export const seedChartOfAccounts: ChartOfAccountsEntry[] = [
   {num:'1120',name:'Special Assessments Receivable',type:'asset',sub:'receivable',parent:'1100'},
   {num:'1130',name:'Late Fees Receivable',type:'asset',sub:'receivable',parent:'1100'},
   {num:'1140',name:'Insurance Claims Receivable',type:'asset',sub:'receivable',parent:'1100'},
+  {num:'1150',name:'Other Receivables',type:'asset',sub:'receivable',parent:'1100'},
   {num:'1200',name:'Prepaid Expenses',type:'asset',sub:'prepaid',parent:'1000'},
   // LIABILITIES
   {num:'2000',name:'Liabilities',type:'liability',sub:'header',parent:null},
@@ -128,6 +129,10 @@ export interface WorkOrder {
   glEntryId: string | null; attachments: Array<{name:string;type:string;date:string;size:string}>;
   /** The entry posted when the invoice arrived (Dr expense / Cr accounts payable). Absent on bills invoiced before accrual. */
   accrualGlEntryId?: string | null;
+  /** Who confirmed the work was done as specified, when, and anything left for the vendor to put right. */
+  signoff?: { date: string; by: string; notes: string } | null;
+  /** Who raised, approved and paid it, for the rule that a bill needs two people. */
+  people?: { raisedBy?: string; approvedBy?: string; paidBy?: string } | null;
 }
 
 export const seedWorkOrders: WorkOrder[] = [

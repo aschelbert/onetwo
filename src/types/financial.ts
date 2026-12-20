@@ -50,6 +50,8 @@ export interface GLEntry {
   source: 'manual' | 'assessment' | 'payment' | 'expense' | 'case' | 'transfer' | 'fee' | 'refund' | 'payroll';
   sourceId: string | null;
   posted: string;
+  /** Who posted it: a person's name, or the automatic job that did. Absent on entries from before this was recorded. */
+  postedBy?: string;
   status: 'posted' | 'void';
 }
 
@@ -83,6 +85,8 @@ export interface BalanceSheet {
     specialAR: number;
     lateFeesAR: number;
     insuranceAR: number;
+    /** Owed by vendors and outside parties, on invoices that are not for a unit. */
+    otherAR: number;
     prepaid: number;
     totalCurrent: number;
     totalReceivable: number;
@@ -105,8 +109,13 @@ export interface BalanceSheet {
 
 export interface UnitInvoice {
   id: string;
+  /** The unit charged; empty on an invoice to someone who is not a unit (see `payerName`). */
   unitNumber: string;
-  type: 'fee' | 'special_assessment' | 'monthly' | 'amenity_fee';
+  /** `other`: an invoice to a vendor or outside party, never part of a unit's balance. */
+  type: 'fee' | 'special_assessment' | 'monthly' | 'amenity_fee' | 'other';
+  /** Who is billed when it is not a unit: a vendor or an outside party. */
+  payerName?: string | null;
+  payerEmail?: string | null;
   description: string;
   amount: number;
   /** sent: open (possibly part paid, see paidAmount) · paid: settled in full · overdue: open past due · void: cancelled or waived. */
@@ -144,6 +153,17 @@ export interface UnitDocument {
   docType: string;
   visibleToOwner: boolean;
   createdAt: string;
+  /** For an insurance document: what was read from it and confirmed by a person. */
+  details?: PolicyDetails | null;
+}
+
+export interface PolicyDetails {
+  carrier: string;
+  policyNum: string;
+  /** 'YYYY-MM-DD', or '' when not known. */
+  expires: string;
+  confirmedBy: string;
+  confirmedOn: string;
 }
 
 export interface MoveEvent {

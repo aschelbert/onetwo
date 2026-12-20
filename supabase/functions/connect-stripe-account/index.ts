@@ -5,6 +5,7 @@
 // lives in _shared/stripeAccount.ts, shared with stripe-webhook and the daily stripe-account-status job.
 
 import { STRIPE_SETTINGS_SELECT, accountState, confirmIfVerified, saveConnectedAccount } from "../_shared/stripeAccount.ts";
+import { callerMembership } from "../_shared/supabaseRest.ts";
 
 const SB_URL = Deno.env.get("SUPABASE_URL") || "";
 const SB_ANON = Deno.env.get("SUPABASE_ANON_KEY") || "";
@@ -59,17 +60,13 @@ Deno.serve(async (req) => {
 
     // Authz: any member of the building may pay (checkout, autopay, billing portal);
     // only a board member may create or inspect the building's Stripe account.
-    const tu = await sbQuery("GET", "tenant_users", {
-      "user_id": `eq.${user.id}`,
-      "select": "tenant_id,role",
-      "limit": "1",
-    });
+    const body = await req.json().catch(() => ({}));
+    const tu = await callerMembership(user.id, body.tenantId);
     if (!tu?.tenant_id) {
       return jsonResponse({ error: "You are not a member of a building" }, 403);
     }
     const tenantId = tu.tenant_id;
 
-    const body = await req.json();
     const { action, buildingName, returnUrl, amount, description, unitNumber, stripeConnectId: bodyConnectId, customerId } = body;
     if ((action === "create" || action === "check_status") && tu.role !== "board_member") {
       return jsonResponse({ error: "Only board members can manage Stripe Connect" }, 403);

@@ -21,6 +21,8 @@ const KNOWN_TENANTS_KEY = 'onetwo_checkout_known_tenants';
 import { NO_CONSENT, missingConsent, recordConsent, type Consent } from '@/lib/consent';
 import ConsentBoxes from './ConsentBoxes';
 import PasswordRules from './PasswordRules';
+import GoogleButton from './GoogleButton';
+import { googleReturnError, takeGoogleIntent, type GoogleIntent } from '@/lib/googleSignIn';
 import { passwordError } from '@/lib/passwordPolicy';
 import SignupCheckout from './signup/SignupCheckout';
 
@@ -101,6 +103,11 @@ export default function AuthPage() {
     setSignedInAs(null);
     setProfileEmail(''); setFirstName(''); setLastName(''); setPassword(''); setConfirmPassword('');
   };
+  // Back from Google: why they went (read once), and what to tell them.
+  const googleReturn = useRef<{ intent: GoogleIntent | null } | null>(null);
+  const [googleNotice, setGoogleNotice] = useState<string | null>(null);
+  // Signed in with Google, but no building uses that email yet.
+  const [googleNewcomer, setGoogleNewcomer] = useState<SessionUser | null>(null);
   const [sessionChecking, setSessionChecking] = useState(true);
   const [sending, setSending] = useState(false);
   const [trialDays, setTrialDays] = useState(DEFAULT_TRIAL_DAYS);
@@ -283,6 +290,17 @@ export default function AuthPage() {
       return;
     }
 
+    // Back from Google. Read once (the ref), so a repeated run of this effect keeps the result.
+    if (!googleReturn.current) {
+      googleReturn.current = { intent: takeGoogleIntent() };
+      const refused = googleReturn.current.intent ? googleReturnError(window.location.search, window.location.hash) : null;
+      if (refused) {
+        setGoogleNotice(refused);
+        window.history.replaceState({}, '', googleReturn.current.intent === 'signup' ? '/login?create=1' : '/login');
+      }
+    }
+    const googleIntent = googleReturn.current.intent;
+
     // Direct /login visit (e.g. "Log In" button) — go straight to login form
     // /login?create=1 (e.g. "Get Started" button) — jump to signup-plan
     if (params.get('create') === '1') {
@@ -414,6 +432,9 @@ export default function AuthPage() {
             // session: the visitor did not ask to act as that account, and if
             // they enter its email the form asks how they want to continue.
             if (params.get('create') === '1') {
+              // Also the way back from "Sign up with Google": the signup page
+              // kept the plan, add-ons and address itself, and carries on as
+              // the person Google signed in.
               if (params.get('add') === '1') startAddBuilding(user);
               setLoginLoading(false);
               clearTimeout(timeout);
@@ -459,6 +480,9 @@ export default function AuthPage() {
               setSessionChecking(false);
               return;
             }
+
+            // Google let them in, but nothing here uses that email.
+            if (googleIntent === 'signin') setGoogleNewcomer(user);
 
             setLoginLoading(false);
           }
@@ -702,6 +726,7 @@ export default function AuthPage() {
         trialDays={trialDays}
         signedInAs={signedInAs}
         signedInName={`${firstName} ${lastName}`.trim()}
+        googleNotice={googleNotice}
         onLogIn={() => setAuthStep('login')}
         onSignOut={signOutOfSignup}
         provisioningStatus={provisioningStatus}
@@ -813,6 +838,20 @@ export default function AuthPage() {
                   className="w-full py-2 bg-amber-600 text-white rounded-lg text-xs font-semibold hover:bg-amber-700">Retry Setup Check</button>
               </div>
             )}
+            {googleNewcomer && (
+              <div role="status" className="mb-4 rounded-xl border border-ink-200 bg-ink-50 p-4">
+                <p className="text-sm font-semibold text-ink-900">No building uses {googleNewcomer.email} yet</p>
+                <p className="mt-1 text-xs text-ink-700">If you were invited, sign in with the email your invitation was sent to. Or set up a building of your own with this Google account.</p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button type="button" onClick={() => { const u = googleNewcomer; setGoogleNewcomer(null); window.history.replaceState({}, '', '/login?create=1&add=1'); startAddBuilding(u); }}
+                    className="rounded-lg bg-ink-900 px-3 py-2 text-xs font-semibold text-white hover:bg-ink-800">Set up a building</button>
+                  <button type="button" onClick={async () => { try { await supabase?.auth.signOut({ scope: 'local' }); } catch { /* already gone */ } setGoogleNewcomer(null); }}
+                    className="rounded-lg border border-ink-200 bg-white px-3 py-2 text-xs font-semibold text-ink-700 hover:bg-ink-50">Use a different account</button>
+                </div>
+              </div>
+            )}
+            {googleNotice && <p role="status" className="mb-4 text-sm text-ink-700">{googleNotice}</p>}
+            {!googleNewcomer && <GoogleButton intent="signin" label="Continue with Google" />}
             <div className="space-y-4">
               <div>
                 <label className="block text-sm font-medium text-ink-700 mb-1">Email</label>

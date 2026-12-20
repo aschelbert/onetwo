@@ -1,21 +1,33 @@
 // supabase/functions/_shared/letterstream.ts
-// The one place that speaks to LetterStream. Partnership mode: every call is
-// made with the *building's* API ID and key, so the job lands in the
-// building's own LetterStream account and LetterStream bills the building.
+// The one place that speaks to LetterStream. Every call is made with the
+// *building's* API ID and key, so the job lands in the building's own
+// LetterStream account and LetterStream bills the building.
 //
-// ┌─────────────────────────────────────────────────────────────────────────┐
-// │ WIRE FORMAT: VERIFY AGAINST THE API GUIDE LETTERSTREAM SENDS AT APPROVAL │
-// │ LetterStream publishes its API guide only to approved partner accounts.  │
-// │ The endpoint, the signature recipe and the field names below follow its  │
-// │ documented v1 API as best known; anything that differs in the guide you  │
-// │ receive is changed HERE and nowhere else. Error text from LetterStream   │
-// │ is passed through verbatim so a mismatch shows up on the first call.     │
-// └─────────────────────────────────────────────────────────────────────────┘
+// Wire format: LetterStream's "Mail Fulfillment Integration API" guide dated
+// November 25, 2026 (My Account → API Information in a LetterStream account).
+//   • Every call is a multipart POST to the account's assigned endpoint with
+//     a (API ID), t (a numeric id, 10-18 digits, accepted once) and
+//     h = md5(base64(last 6 of t + API key + first 6 of t)).
+//   • One letter goes out by the "HTTP POST" method (section IV.2): job, from,
+//     to[], single_file, pages, mailtype, coversheet, duplex, ink, returnenv.
+//     LetterStream caps that method at 50 transactions a day per account.
+//   • Answers are XML: <message type="info|error"><code>…</code><details>…
+//     Success is -100; -911 means the job is held until the account is funded.
+//   • LetterStream only answers IP addresses on the account's whitelist (API
+//     Information page), which needs a technical contact on the account first.
+// The guide does not show the answers to accountstatus or docstatus, so those
+// are read loosely here and LetterStream's own words are passed through.
 
-export const LETTERSTREAM_API_URL = Deno.env.get("LETTERSTREAM_API_URL") || "https://secure.letterstream.com/apis/index.php";
+export const LETTERSTREAM_API_URL = Deno.env.get("LETTERSTREAM_API_URL") || "https://api.letterstream.com/v2";
 export const LETTERSTREAM_PORTAL_URL = Deno.env.get("LETTERSTREAM_PORTAL_URL") || "https://secure.letterstream.com/";
 /** Where a board goes to open the building's own LetterStream account (our unique partner link). */
 export const LETTERSTREAM_PARTNER_URL = Deno.env.get("LETTERSTREAM_PARTNER_URL") || "";
+/**
+ * LetterStream adds an address coversheet unless told the PDF already fits its
+ * window envelopes. Ours is laid out for a #10 window but has not been through
+ * LetterStream's PreFlight tool, so the coversheet stays on until it has.
+ */
+const COVERSHEET = (Deno.env.get("LETTERSTREAM_COVERSHEET") || "Y").toUpperCase() === "N" ? "N" : "Y";
 
 export interface LetterStreamCredentials {
   apiId: string;
@@ -24,12 +36,16 @@ export interface LetterStreamCredentials {
 
 export type DeliveryMethod = "first-class" | "certified" | "certified-return-receipt" | "certified-electronic-return-receipt";
 
-/** Our delivery methods → LetterStream mail-type codes. Confirm the codes in the API guide. */
-const MAIL_TYPE: Record<DeliveryMethod, string> = {
+/**
+ * Our delivery methods → LetterStream mail types (guide section V).
+ * LetterStream's "certified" always carries the Electronic Return Receipt and
+ * "certnoerr" is certified without one; it has no mailed-back green card.
+ */
+export const MAIL_TYPE: Record<DeliveryMethod, string> = {
   "first-class": "firstclass",
-  "certified": "certified",
-  "certified-return-receipt": "certified_return_receipt",
-  "certified-electronic-return-receipt": "certified_err",
+  "certified": "certnoerr",
+  "certified-return-receipt": "certified",
+  "certified-electronic-return-receipt": "certified",
 };
 
 export interface Address {
@@ -42,7 +58,7 @@ export interface Address {
 }
 
 export interface SubmitJobInput {
-  /** Unique, human-readable job name shown in the building's LetterStream dashboard. */
+  /** Human-readable label shown in the building's LetterStream dashboard. */
   jobName: string;
   deliveryMethod: DeliveryMethod;
   pdf: Uint8Array;
@@ -54,9 +70,14 @@ export interface SubmitJobInput {
 }
 
 export interface SubmitJobResult {
+  /** Our document id for the letter: what LetterStream's status and tracking calls are asked by. */
   jobId: string;
-  /** LetterStream's own status word, when it gives one. */
+  /** LetterStream's own job number, when it gives one. */
+  vendorJobId?: string;
+  /** "awaiting-payment" when LetterStream is holding the job until the account is funded. */
   status?: string;
+  /** What LetterStream said the letter costs, in dollars. */
+  cost?: number;
   raw: unknown;
 }
 
@@ -70,7 +91,7 @@ export interface JobStatusResult {
 }
 
 export class LetterStreamError extends Error {
-  constructor(message: string, readonly httpStatus: number, readonly raw?: unknown) {
+  constructor(message: string, readonly httpStatus: number, readonly raw?: unknown, readonly code?: string) {
     super(message);
     this.name = "LetterStreamError";
   }
@@ -79,7 +100,7 @@ export class LetterStreamError extends Error {
 const enc = new TextEncoder();
 
 async function md5Hex(input: string): Promise<string> {
-  // Deno's WebCrypto exposes MD5 under the non-standard name; fall back to a tiny pure implementation if not.
+  // WebCrypto has no MD5 in most runtimes; fall back to the pure implementation below.
   try {
     const buf = await crypto.subtle.digest("MD5", enc.encode(input));
     return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
@@ -88,25 +109,98 @@ async function md5Hex(input: string): Promise<string> {
   }
 }
 
-/**
- * Request signature. Documented v1 recipe: unix timestamp `t`, and
- * `h = base64(md5(apiId + t + apiKey)).substr(10, 30)`. If the guide you
- * receive differs, change it here.
- */
-export async function signature(creds: LetterStreamCredentials, t: number): Promise<string> {
-  const hex = await md5Hex(`${creds.apiId}${t}${creds.apiKey}`);
-  return btoa(hex).substring(10, 40);
+function base64(input: string): string {
+  let bin = "";
+  for (const b of enc.encode(input)) bin += String.fromCharCode(b);
+  return btoa(bin);
 }
 
-async function authFields(creds: LetterStreamCredentials): Promise<Record<string, string>> {
-  const t = Math.floor(Date.now() / 1000);
-  return { a: creds.apiId, t: String(t), h: await signature(creds, t), responseformat: "json" };
+/** A numeric id LetterStream accepts once: the millisecond clock plus four random digits (17 digits). */
+export function uniqueId(now: number = Date.now()): string {
+  return `${now}${String(Math.floor(Math.random() * 10000)).padStart(4, "0")}`;
 }
 
-async function call(creds: LetterStreamCredentials, fields: Record<string, string>, file?: { field: string; name: string; bytes: Uint8Array }): Promise<unknown> {
+/** Request signature (guide table 3.1): md5(base64(last 6 of t + API key + first 6 of t)). */
+export async function signature(apiKey: string, t: string): Promise<string> {
+  return await md5Hex(base64(`${t.slice(-6)}${apiKey}${t.slice(0, 6)}`));
+}
+
+/** Our id for one letter: alphanumeric, at most 20 characters, unique across the account's jobs. */
+export function newDocId(now: number = Date.now()): string {
+  const rand = Array.from(crypto.getRandomValues(new Uint8Array(6))).map(b => (b % 36).toString(36)).join("");
+  return `${now.toString(36)}${rand}`.toUpperCase().slice(0, 20);
+}
+
+/** One part of LetterStream's pipe-delimited address string: no pipes, no line breaks. */
+const part = (s: string | undefined) => (s || "").replace(/[|\r\n]+/g, " ").replace(/\s+/g, " ").trim();
+
+/** Sender: name_1|name_2|address_1|address_2|city|state|zip (guide table 4.2.2). */
+export function fromString(a: Address): string {
+  return [a.name, "", a.line1, a.line2, a.city, a.state.toUpperCase().slice(0, 2), a.zip].map(part).join("|");
+}
+
+/** Recipient: the sender layout with the document id in front. */
+export function toString(docId: string, a: Address): string {
+  return `${docId}|${fromString(a)}`;
+}
+
+/** The form fields for one letter by the HTTP POST method (guide table 4.2.1), without the file. */
+export function jobFields(input: SubmitJobInput, docId: string): Record<string, string> {
+  return {
+    // The job name must be unique across the account, so the document id rides along.
+    job: `${part(input.jobName).slice(0, 60)} ${docId}`.trim(),
+    from: fromString(input.sender),
+    "to[]": toString(docId, input.recipient),
+    pages: String(input.pageCount),
+    mailtype: MAIL_TYPE[input.deliveryMethod],
+    coversheet: COVERSHEET,
+    duplex: "N",
+    ink: "B",
+    returnenv: input.includeReturnEnvelope ? "Y" : "N",
+  };
+}
+
+export interface ParsedReply {
+  /** LetterStream's response code, e.g. "-100". */
+  code: string | null;
+  /** "info" or "error", from the message element. */
+  type: string | null;
+  details: string | null;
+  /** The first document's LetterStream job number. */
+  job: string | null;
+  cost: number | null;
+  /** The verification word LetterStream adds with debug on: AUTHOK, IDOK, DUP or BAD. */
+  auth: "AUTHOK" | "IDOK" | "DUP" | "BAD" | null;
+}
+
+const tag = (xml: string, name: string): string | null => {
+  const m = xml.match(new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}>`, "i"));
+  return m ? m[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() : null;
+};
+
+/** Read LetterStream's XML answer (guide table 4.3.1) and the debug verification word. */
+export function parseReply(text: string): ParsedReply {
+  const type = text.match(/<message\s+type=["']([a-z]+)["']/i)?.[1]?.toLowerCase() ?? null;
+  const auth = (text.match(/\b(AUTHOK|IDOK|DUP|BAD)\b(?=\s+\d{6}\s+\d{2}:\d{2}:\d{2})/)?.[1] ?? text.match(/^\s*(AUTHOK|IDOK|DUP|BAD)\b/)?.[1] ?? null) as ParsedReply["auth"];
+  const doc = text.match(/<doc>([\s\S]*?)<\/doc>/i)?.[1] ?? "";
+  const cost = tag(text.replace(/<doc>[\s\S]*?<\/doc>/gi, ""), "cost") ?? tag(doc, "cost");
+  return { code: tag(text, "code"), type, details: tag(text, "details"), job: tag(doc, "job"), cost: cost && !isNaN(Number(cost)) ? Number(cost) : null, auth };
+}
+
+const AUTH_FAILURE: Record<string, string> = {
+  IDOK: "The API ID was found but the API key did not match it",
+  BAD: "The API ID is not valid",
+  DUP: "LetterStream had already seen this request id; try again",
+};
+
+/** The job is in the account but held until it is funded (guide table 4.3.1). */
+const HELD_FOR_FUNDS = "-911";
+
+async function call(creds: LetterStreamCredentials, fields: Record<string, string>, file?: { field: string; name: string; bytes: Uint8Array }): Promise<{ text: string; reply: ParsedReply }> {
+  const t = uniqueId();
   const form = new FormData();
-  for (const [k, v] of Object.entries({ ...(await authFields(creds)), ...fields })) form.append(k, v);
-  if (file) form.append(file.field, new Blob([file.bytes], { type: "application/pdf" }), file.name);
+  for (const [k, v] of Object.entries({ a: creds.apiId, h: await signature(creds.apiKey, t), t, debug: "3", ...fields })) form.append(k, v);
+  if (file) form.append(file.field, new Blob([file.bytes as BlobPart], { type: "application/pdf" }), file.name);
 
   let res: Response;
   try {
@@ -115,36 +209,27 @@ async function call(creds: LetterStreamCredentials, fields: Record<string, strin
     throw new LetterStreamError(`LetterStream could not be reached: ${String(e)}`, 0);
   }
   const text = await res.text();
-  let data: unknown = text;
-  try { data = JSON.parse(text); } catch { /* LetterStream answered with text, not JSON */ }
+  const reply = parseReply(text);
 
-  const err = errorIn(data);
-  if (!res.ok || err) {
-    throw new LetterStreamError(err || `LetterStream answered ${res.status}`, res.status || 502, data);
+  if (reply.auth && reply.auth !== "AUTHOK") throw new LetterStreamError(AUTH_FAILURE[reply.auth], res.status || 401, text, reply.auth);
+  if (reply.type === "error" && reply.code !== HELD_FOR_FUNDS) {
+    throw new LetterStreamError(reply.details || `LetterStream answered ${reply.code ?? res.status}`, res.ok ? 422 : res.status, text, reply.code ?? undefined);
   }
-  return data;
-}
-
-/** LetterStream signals failure inside the body; surface its words. */
-function errorIn(data: unknown): string | null {
-  if (typeof data === "string") return /error|invalid|denied|unauthori[sz]ed/i.test(data) ? data.slice(0, 200) : null;
-  if (!data || typeof data !== "object") return null;
-  const d = data as Record<string, unknown>;
-  if (d.error) return String(typeof d.error === "object" ? JSON.stringify(d.error) : d.error);
-  if (d.errors) return String(Array.isArray(d.errors) ? d.errors.join("; ") : JSON.stringify(d.errors));
-  if (typeof d.status === "string" && /^(error|fail)/i.test(d.status)) return String(d.message || d.status);
-  if (d.success === false) return String(d.message || "LetterStream refused the request");
-  return null;
+  if (!res.ok) {
+    const words = text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
+    throw new LetterStreamError(words || `LetterStream answered ${res.status}`, res.status, text);
+  }
+  return { text, reply };
 }
 
 /**
- * Check that the building's credentials work. Uses the documented price-check
- * call with no job, which is free and does not create anything in the account.
+ * Check that the building's credentials work, with the account-status call:
+ * it is free and creates nothing in the account.
  */
 export async function verifyCredentials(creds: LetterStreamCredentials): Promise<{ ok: true; raw: unknown } | { ok: false; reason: string; reachable: boolean }> {
   try {
-    const raw = await call(creds, { mode: "pricecheck" });
-    return { ok: true, raw };
+    const { text } = await call(creds, { accountstatus: "1" });
+    return { ok: true, raw: text };
   } catch (e) {
     if (e instanceof LetterStreamError) return { ok: false, reason: e.message, reachable: e.httpStatus !== 0 };
     return { ok: false, reason: String(e), reachable: false };
@@ -153,60 +238,39 @@ export async function verifyCredentials(creds: LetterStreamCredentials): Promise
 
 /** Push one letter into the building's LetterStream account. It sits there until the building pays for it (or has a prepaid balance). */
 export async function submitJob(creds: LetterStreamCredentials, input: SubmitJobInput): Promise<SubmitJobResult> {
-  const r = input.recipient;
-  const s = input.sender;
-  const fields: Record<string, string> = {
-    job: input.jobName,
-    mail_type: MAIL_TYPE[input.deliveryMethod],
-    pages: String(input.pageCount),
-    duplex: "0",
-    color: "0",
-    return_envelope: input.includeReturnEnvelope ? "1" : "0",
-    recipient_name: r.name,
-    recipient_address1: r.line1,
-    recipient_address2: r.line2 || "",
-    recipient_city: r.city,
-    recipient_state: r.state,
-    recipient_zip: r.zip,
-    return_name: s.name,
-    return_address1: s.line1,
-    return_address2: s.line2 || "",
-    return_city: s.city,
-    return_state: s.state,
-    return_zip: s.zip,
-  };
-  const raw = await call(creds, fields, { field: "single_file", name: input.pdfFileName, bytes: input.pdf });
-  const d = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-  const jobId = String(d.job_id ?? d.jobid ?? d.id ?? d.job ?? "");
-  if (!jobId) throw new LetterStreamError("LetterStream accepted the job but returned no job id", 502, raw);
-  return { jobId, status: d.status ? String(d.status) : undefined, raw };
+  const docId = newDocId();
+  const { text, reply } = await call(creds, jobFields(input, docId), { field: "single_file", name: input.pdfFileName, bytes: input.pdf });
+  const held = reply.code === HELD_FOR_FUNDS;
+  if (!held && reply.code !== "-100") {
+    throw new LetterStreamError(reply.details || "LetterStream did not confirm the letter", 502, text, reply.code ?? undefined);
+  }
+  return { jobId: docId, vendorJobId: reply.job ?? undefined, status: held ? "awaiting-payment" : undefined, cost: reply.cost ?? undefined, raw: text };
 }
 
-/** Ask LetterStream where a job stands. */
-export async function jobStatus(creds: LetterStreamCredentials, jobId: string): Promise<JobStatusResult> {
-  const raw = await call(creds, { mode: "status", job: jobId });
-  const d = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+/** Ask LetterStream where a letter stands, by the document id it was sent under. */
+export async function jobStatus(creds: LetterStreamCredentials, docId: string): Promise<JobStatusResult> {
+  const { text } = await call(creds, { docstatus: docId });
+  const words = text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
   return {
-    jobId,
-    status: String(d.status ?? d.job_status ?? "unknown"),
-    trackingNumber: d.tracking_number ? String(d.tracking_number) : undefined,
-    mailedAt: d.mailed_date ? String(d.mailed_date) : undefined,
-    deliveredAt: d.delivered_date ? String(d.delivered_date) : undefined,
-    raw,
+    jobId: docId,
+    status: tag(text, "status") ?? tag(text, "details") ?? (words.slice(0, 80) || "unknown"),
+    // USPS certified numbers are 20 or 22 digits (guide, "USPS tracking numbers").
+    trackingNumber: tag(text, "cert") ?? tag(text, "tracking") ?? words.match(/\b\d{22}\b|\b\d{20}\b/)?.[0] ?? undefined,
+    raw: text,
   };
 }
 
 /** Map LetterStream's status words onto the app's MailStatus. Unknown words fall through unchanged. */
 export function normalizeStatus(s: string): string {
   const w = s.toLowerCase();
-  if (/await|unpaid|cart|payment/.test(w)) return "awaiting-payment";
-  if (/test|pending|received|submitted|queued/.test(w)) return "submitted";
-  if (/production|processing|printing|proof/.test(w)) return "processing";
-  if (/mailed|complete/.test(w)) return "mailed";
-  if (/transit/.test(w)) return "in-transit";
+  if (/await|unpaid|cart|payment|funding/.test(w)) return "awaiting-payment";
   if (/deliver/.test(w)) return "delivered";
   if (/return/.test(w)) return "returned";
-  if (/cancel|fail|error|reject/.test(w)) return "failed";
+  if (/transit/.test(w)) return "in-transit";
+  if (/cancel|delet|fail|error|reject/.test(w)) return "failed";
+  if (/mailed|complete/.test(w)) return "mailed";
+  if (/production|processing|printing|proof/.test(w)) return "processing";
+  if (/test|pending|received|submitted|queued/.test(w)) return "submitted";
   return w;
 }
 

@@ -13,6 +13,7 @@
  *                           Upcoming · Stewardship · Unit balance · Building news · Pulse
  *  Owner:                   Up next · Stewardship · Unit balance · Building news · Pulse
  */
+import { standingNow } from '../boardroom/reserves';
 import { useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useFinancialStore } from '@/store/useFinancialStore';
@@ -30,6 +31,8 @@ import { type Dimension, type ScoreEvent } from '../score/stewardship';
 import { dayLabel } from './calendar';
 import CalendarView from './CalendarView';
 import SetupCard from '../setup/SetupCard';
+import { useMyMediations } from '../me/mediation/useMyMediations';
+import { homeChip } from '../me/mediation/ownerCopy';
 
 const STATUS_TONE: Record<RunbookCard['status'], ChipTone> = {
   overdue: 'red',
@@ -169,11 +172,18 @@ function AttentionChips({ set, role }: { set: CardSet; role: string }) {
   if (counts.overdueFilings) chips.push({ label: 'Overdue', count: counts.overdueFilings, tone: 'red', path: '/boardroom?tab=runbook' });
   if (counts.urgentCases) chips.push({ label: 'Urgent actions', count: counts.urgentCases, tone: 'red', path: '/issues' });
   if (counts.newRequests) chips.push({ label: role === 'RESIDENT' ? 'Open requests' : 'New requests', count: counts.newRequests, tone: 'amber', path: role === 'RESIDENT' ? '/community?tab=requests' : '/issues' });
-  if (counts.insuranceExpiring) chips.push({ label: 'Insurance expiring', count: counts.insuranceExpiring, tone: 'amber', path: '/building?tab=insurance' });
+  if (counts.insuranceExpiring) chips.push({ label: 'Insurance expiring', count: counts.insuranceExpiring, tone: 'amber', path: '/building?tab=overview&section=insurance' });
   if (counts.votes) chips.push({ label: 'Votes open', count: counts.votes, tone: 'plum', path: '/community?tab=votes' });
-  if (chips.length === 0) return null;
+  // One chip for an owner with something waiting from a mediator. No title, no unit numbers.
+  const mediation = homeChip(useMyMediations());
+  if (chips.length === 0 && !mediation) return null;
   return (
     <div className="flex flex-wrap gap-2" aria-label="Needs attention">
+      {mediation && (
+        <button type="button" onClick={() => go('/my-unit')} className="rounded-full">
+          <Chip tone="navy">{mediation}</Chip>
+        </button>
+      )}
       {chips.map(c => (
         <button key={c.label} type="button" onClick={() => go(c.path)} className="rounded-full">
           <Chip tone={c.tone}>{c.label} · {c.count}</Chip>
@@ -349,10 +359,9 @@ export default function HomePage() {
   const boardSide = viewer.role === 'BOARD_MEMBER' || viewer.role === 'PROPERTY_MANAGER' || viewer.role === 'PLATFORM_ADMIN';
 
   const kpis = useMemo(() => {
-    const reserveNeeded = fin.reserveItems.reduce((s, i) => s + i.estimatedCost, 0);
-    // What the reserve account holds in the ledger, not the planning split typed on each item.
+    // What the reserve account holds in the ledger, against what should be set aside by now: the same percent funded as Funds › Planning.
     const reserveFunded = (fin.getBalanceSheet() as { assets: { reserves: number } }).assets.reserves;
-    const reservePct = reserveNeeded > 0 ? Math.round((reserveFunded / reserveNeeded) * 100) : 0;
+    const reservePct = standingNow().pct ?? 0;
     const income = fin.getIncomeMetrics() as { collectionRate: number; monthlyCollected: number; monthlyExpected: number; delinquentUnits: number };
     const openCases = snapshot.cases.filter(c => c.status === 'open').length;
     return { reservePct, reserveFunded, income, openCases };

@@ -25,6 +25,7 @@ import { readAttribution } from '@/lib/attribution';
 import { PASSWORD_MIN_LENGTH } from '@/lib/passwordPolicy';
 import ConsentBoxes from '../ConsentBoxes';
 import PasswordRules from '../PasswordRules';
+import GoogleButton from '../GoogleButton';
 import {
   EMPTY_FORM, ACCOUNT_FIELDS, BUILDING_FIELDS, clearDraft, dollars, fieldErrors, loadDraft, saveDraft, splitName,
   summarize, trialEndDate, whatIsMissing, type FieldId, type SignupForm,
@@ -40,6 +41,8 @@ interface Props {
   /** Set when a signed-in person is setting up another building: no account step to fill in. */
   signedInAs: string | null;
   signedInName?: string;
+  /** What to say after a trip to Google that was cancelled or refused. */
+  googleNotice?: string | null;
   /** Go to the login form. The selections stay saved for when they come back. */
   onLogIn: () => void;
   /** Leave the account the page found signed in, and start blank. */
@@ -86,7 +89,7 @@ async function completeCheckout(accessToken: string, body: Record<string, unknow
 }
 
 export default function SignupCheckout({
-  trialDays, signedInAs, signedInName, onLogIn, onSignOut, onSubscribed, onDemoSignup, provisioningStatus,
+  trialDays, signedInAs, signedInName, googleNotice, onLogIn, onSignOut, onSubscribed, onDemoSignup, provisioningStatus,
 }: Props) {
   const ids = useId();
 
@@ -520,6 +523,14 @@ export default function SignupCheckout({
                   <span className="sc-note">Already have one? <button type="button" className="sc-link" onClick={onLogIn}>Log in</button></span>
                 )}
               </div>
+              {/* Shown only where Google sign-in is switched on. The form is saved as
+                  it is typed, so the plan and address are here when they come back. */}
+              {!signedInAs && !isExisting && (
+                <div>
+                  <GoogleButton intent="signup" label="Sign up with Google" />
+                  {googleNotice && <p className="sc-note" role="status">{googleNotice}</p>}
+                </div>
+              )}
               <div className="sc-grid">
                 {input('fullName', 'Your name', {
                   type: 'text', name: 'name', autoComplete: 'name', placeholder: 'First and last name', value: form.fullName,

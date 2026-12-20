@@ -14,13 +14,14 @@ vi.mock('@/features/archives/ArchivesPage', () => ({ default: ({ embedded, tab }
 vi.mock('@/features/building/tabs/TheUnitsTab', () => ({ default: ({ variant }: { variant?: string }) => <div data-testid="legacy-units">{variant}</div> }));
 vi.mock('@/features/building/tabs/VendorsTab', () => ({ default: () => <div data-testid="legacy-vendors" /> }));
 
-import { BuildingRedirect, BuildingRoute } from '@/ux2/shell/routes';
+import { BuildingRedirect, BuildingRoute, RecordsModule } from '@/ux2/shell/routes';
 
 function renderAt(path: string) {
   return render(
     <MemoryRouter initialEntries={[path]}>
       <Routes>
         <Route path="/building" element={<BuildingRoute />} />
+        <Route path="/records" element={<RecordsModule />} />
         <Route path="/archives" element={<BuildingRedirect defaultTab="archives" />} />
         <Route path="/association-team" element={<BuildingRedirect defaultTab="property-log" />} />
         <Route path="/community" element={<div data-testid="community">community</div>} />
@@ -41,7 +42,7 @@ describe('Building', () => {
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Sunny Acres');
     expect(screen.getByText(/Building score \d+/)).toBeTruthy();
     const nav = screen.getByRole('navigation', { name: 'Building sections' });
-    expect(within(nav).getAllByRole('button').map(b => b.textContent?.replace(/\d+( lapsed)?$/, '').trim())).toEqual(['Overview', 'Documents', 'Obligations', 'Contracts', 'Directory', 'Archive']);
+    expect(within(nav).getAllByRole('button').map(b => b.textContent?.replace(/\d+( lapsed)?$/, '').trim())).toEqual(['Overview', 'Goals', 'Care', 'Obligations', 'Contracts', 'Directory']);
     expect(screen.queryByTestId('legacy-building')).toBeNull();
     expect(document.querySelector('[aria-label="Details"]')).toBeTruthy();
     expect(document.querySelector('[aria-label="Insurance"]')).toBeTruthy();
@@ -113,7 +114,13 @@ describe('Building', () => {
       useMailStore.getState().updateMailingSettings({ mailConnected: false, mailProvider: '', mailStatus: '' });
       renderAt('/building?tab=contracts');
       expect(document.querySelector('tr[data-mail-vendor]')).toBeNull();
-      expect(screen.getByRole('button', { name: 'choose one' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'choose how letters go out' })).toBeTruthy();
+      cleanup();
+      // A building that posts its own letters has no mail vendor to list.
+      useMailStore.getState().updateMailingSettings({ mailConnected: true, mailProvider: 'self', mailStatus: 'verified' });
+      renderAt('/building?tab=contracts');
+      expect(document.querySelector('tr[data-mail-vendor]')).toBeNull();
+      expect(document.body.textContent).toContain('prints and posts its own letters, so there is no mail vendor');
       cleanup();
       useMailStore.getState().updateMailingSettings({ mailConnected: true, mailProvider: 'docupost', mailStatus: 'verified' });
       renderAt('/building?tab=contracts');
@@ -224,15 +231,15 @@ describe('Building', () => {
 
   it('Archive lists closed cases, requests and letters for the board, and owners do not get it', async () => {
     const { useAuthStore } = await import('@/store/useAuthStore');
-    renderAt('/building?tab=archive');
+    renderAt('/records?tab=archive');
     expect(document.querySelector('[aria-label="Archive"]')).toBeTruthy();
     expect(document.querySelector('[aria-label="Closed recently"]')).toBeTruthy();
     expect(document.querySelector('[aria-label="How long it stays"]')).toBeTruthy();
     const prev = useAuthStore.getState().currentRole;
     useAuthStore.setState({ currentRole: 'RESIDENT' });
     try {
-      renderAt('/building?tab=archive');
-      const navs = screen.getAllByRole('navigation', { name: 'Building sections' });
+      renderAt('/records?tab=archive');
+      const navs = screen.getAllByRole('navigation', { name: 'Records sections' });
       expect(within(navs[navs.length - 1]).queryByRole('button', { name: /Archive/ })).toBeNull();
     } finally {
       useAuthStore.setState({ currentRole: prev });
@@ -250,7 +257,7 @@ describe('Building', () => {
       { id: 'd', name: 'Other document · Public Offering Statement', version: '2026', size: '1 MB', status: 'current', attachments: [file('Public Offering Statement.pdf')] },
     ] });
     try {
-      renderAt('/building?tab=documents');
+      renderAt('/records?tab=documents');
       const lib = document.querySelector('[aria-label="Document library"]') as HTMLElement;
       const rows = within(lib).getAllByRole('row').filter(r => r.querySelectorAll('td').length > 1).map(r => r.textContent ?? '');
       const bylaws = rows.filter(r => r.startsWith('Bylaws'));
@@ -290,5 +297,49 @@ describe('Building', () => {
     } finally {
       useBuildingStore.setState({ legalDocuments: prev });
     }
+  });
+
+  it('Upkeep draws the schedule across the year, keeps the schedule table, and lists what opens an inspection', () => {
+    renderAt('/building?tab=upkeep');
+    const year = document.querySelector('[aria-label="The year at a glance"]') as HTMLElement;
+    expect(within(year).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['System', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec', 'Cost this year']);
+    expect(year.querySelectorAll('[data-system]').length).toBeGreaterThan(0);
+    expect(document.querySelector('[aria-label="Maintenance schedule"]')).toBeTruthy();
+    expect(document.querySelector('[aria-label="Inspections on record"]')).toBeTruthy();
+    const opens = document.querySelector('[aria-label="What opens an inspection"]') as HTMLElement;
+    expect(within(opens).getByText("A unit's move-out day arrives")).toBeTruthy();
+    expect(within(opens).getByRole('button', { name: 'Start the check' })).toBeTruthy();
+    // The schedule moved off the Overview, which points here.
+    cleanup();
+    renderAt('/building');
+    expect(document.querySelector('[aria-label="Maintenance schedule"]')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Open Upkeep' })).toBeTruthy();
+  });
+
+  it('Obligations has no by-role tab: every list can be grouped by role, rhythm or category', () => {
+    renderAt('/building?tab=obligations');
+    const views = screen.getByRole('navigation', { name: 'Obligation views' });
+    const labels = within(views).getAllByRole('button').map(b => b.textContent?.replace(/ · \d+$/, '').trim());
+    expect(labels).toEqual(['This month', 'Everything open', 'Filings', 'Licences and certificates', 'Ongoing', 'Duties and roles']);
+    const group = screen.getByLabelText('Group the list') as HTMLSelectElement;
+    expect(group.value).toBe('none');
+    expect(document.querySelectorAll('[data-group]').length).toBe(0);
+    fireEvent.change(group, { target: { value: 'role' } });
+    const byRole = [...document.querySelectorAll('[data-group]')].map(g => g.getAttribute('data-group'));
+    expect(byRole.length).toBeGreaterThan(0);
+    expect(byRole.every(g => /President|Treasurer|Secretary|Member|Board|Manager/.test(g ?? ''))).toBe(true);
+    // The grouping stays as the view changes, and works on every list.
+    fireEvent.click(within(views).getByRole('button', { name: /^Everything open/ }));
+    expect((screen.getByLabelText('Group the list') as HTMLSelectElement).value).toBe('role');
+    fireEvent.change(screen.getByLabelText('Group the list'), { target: { value: 'rhythm' } });
+    const rhythms = [...document.querySelectorAll('[data-group]')].map(g => g.getAttribute('data-group'));
+    expect(rhythms.every(g => ['Ongoing', 'On a date', 'When it happens', 'One time'].includes(g ?? ''))).toBe(true);
+    // Duties and roles is already by role, so it has no switch.
+    fireEvent.click(within(views).getByRole('button', { name: 'Duties and roles' }));
+    expect(screen.queryByLabelText('Group the list')).toBeNull();
+    // An old by-role address still lands on the list, grouped by role.
+    cleanup();
+    renderAt('/building?tab=obligations&section=byrole');
+    expect((screen.getByLabelText('Group the list') as HTMLSelectElement).value).toBe('role');
   });
 });
