@@ -1473,7 +1473,7 @@ export const useFinancialStore = create<FinancialState>()(persist((set, get) => 
         units: st.units.map(u => u.number === inv.unitNumber ? { ...u, balance: r2(u.balance - remaining), lateFees: u.lateFees.map(f => (f.invoiceId === invoiceId ? { ...f, waived: true } : f)), specialAssessments: u.specialAssessments.filter(a => a.invoiceId !== invoiceId) } : u),
       }));
       const tid = s.tenantId || getActiveTenantId();
-      supabase.functions.invoke('refund-unit-payment', { body: { invoiceId, reason } })
+      supabase.functions.invoke('refund-unit-payment', { body: { tenantId: getActiveTenantId(), invoiceId, reason } })
         .then(({ data, error }) => {
           if (error || data?.error) console.error('refund-unit-payment error:', error ?? data?.error);
           if (tid) return get().loadFromDb(tid);

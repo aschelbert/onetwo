@@ -24,9 +24,20 @@ export async function authUser(req: Request): Promise<{ id: string; email?: stri
   return res.ok ? await res.json() : null;
 }
 
-/** The caller's building and role, from tenant_users. */
-export async function membership(userId: string): Promise<{ tenant_id: string; role: string; is_account_owner?: boolean } | null> {
-  return await restGetOne("tenant_users", { "user_id": `eq.${userId}`, "select": "tenant_id,role,is_account_owner", "limit": "1" });
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The caller's membership of the building a request is for, or null when the
+ * request may not act on one. `tenantId` is whatever the request sent, so it
+ * is checked before it goes near a query: something that is not a building id
+ * is refused, never ignored. A request that names no building is served only
+ * for someone who belongs to exactly one (the same rule as the database's
+ * current_tenant_id()), so nobody acts on a building picked for them.
+ */
+export async function callerMembership(userId: string, tenantId: unknown): Promise<{ tenant_id: string; role: string; is_account_owner?: boolean } | null> {
+  if (tenantId === undefined || tenantId === null || tenantId === "") return await membershipIn(userId);
+  if (typeof tenantId !== "string" || !UUID.test(tenantId)) return null;
+  return await membershipIn(userId, tenantId);
 }
 
 /**
@@ -41,6 +52,7 @@ export async function membershipIn(userId: string, tenantId?: string): Promise<{
   url.searchParams.set("user_id", `eq.${userId}`);
   url.searchParams.set("status", "eq.active");
   url.searchParams.set("select", "tenant_id,role,is_account_owner");
+  url.searchParams.set("limit", "2");
   if (tenantId) url.searchParams.set("tenant_id", `eq.${tenantId}`);
   const res = await fetch(url.toString(), { headers: { ...serviceHeaders, "Accept": "application/json" } });
   if (!res.ok) return null;

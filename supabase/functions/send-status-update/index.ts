@@ -2,6 +2,7 @@
 // Sends an email to the issue reporter when the status changes
 // Called by the issues store when updateIssueStatus is invoked with backend enabled
 import { EMAIL_NOT_CONFIGURED, emailConfigured, sendEmail } from "../_shared/email.ts";
+import { callerMembership } from "../_shared/supabaseRest.ts";
 
 const SB_URL = Deno.env.get("SUPABASE_URL") || "";
 const SB_ANON = Deno.env.get("SUPABASE_ANON_KEY") || "";
@@ -44,12 +45,8 @@ Deno.serve(async (req) => {
     const user = await userRes.json();
 
     // Get tenant
-    const tuRes = await fetch(
-      `${SB_URL}/rest/v1/tenant_users?user_id=eq.${user.id}&select=tenant_id,role`,
-      { headers: { "apikey": SB_SERVICE_KEY, "Authorization": `Bearer ${SB_SERVICE_KEY}`, "Accept": "application/json" } }
-    );
-    const tuList = await tuRes.json();
-    const tu = tuList?.[0];
+    const body = await req.json().catch(() => ({}));
+    const tu = await callerMembership(user.id, body.tenantId);
     if (!tu) {
       return new Response(JSON.stringify({ error: "No tenant membership" }), {
         status: 403, headers: { ...cors, "Content-Type": "application/json" },
@@ -63,7 +60,6 @@ Deno.serve(async (req) => {
     const tenant = await tRes.json();
     const buildingName = tenant?.name || "Your HOA";
 
-    const body = await req.json();
     const { recipientEmail, recipientName, issueTitle, newStatus, boardComment } = body;
 
     if (!recipientEmail || !issueTitle || !newStatus) {

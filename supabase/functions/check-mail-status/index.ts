@@ -8,7 +8,7 @@
 
 import { PROVIDER_INFO, isProvider, jobStatus, vendorError } from "../_shared/mailProvider.ts";
 import { canManageMail, getMailRecord, saveMailRecord, validRecordId } from "../_shared/mailRecords.ts";
-import { authUser, cors, jsonResponse, membership, restGetOne } from "../_shared/supabaseRest.ts";
+import { authUser, cors, jsonResponse, callerMembership, restGetOne } from "../_shared/supabaseRest.ts";
 
 const KNOWN = new Set(["awaiting-payment", "submitted", "processing", "mailed", "in-transit", "delivered", "returned", "failed"]);
 
@@ -18,11 +18,12 @@ Deno.serve(async (req) => {
   try {
     const user = await authUser(req);
     if (!user) return jsonResponse({ error: "Unauthorized" }, 401);
-    const tu = await membership(user.id);
+    const body = await req.json().catch(() => ({}));
+    const tu = await callerMembership(user.id, body.tenantId);
     if (!tu?.tenant_id) return jsonResponse({ error: "You are not a member of a building" }, 403);
     if (!canManageMail(tu)) return jsonResponse({ error: "Only the board and the property manager can check the building's mail" }, 403);
 
-    const { jobId: askedJobId, recordId } = await req.json();
+    const { jobId: askedJobId, recordId } = body;
     const record = validRecordId(recordId) ? await getMailRecord(tu.tenant_id, recordId) : null;
     if (recordId && !record) return jsonResponse({ error: "That letter is not on the building's record" }, 404);
     const jobId = record?.letterstreamJobId || askedJobId;

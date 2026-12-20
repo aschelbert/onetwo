@@ -2,6 +2,8 @@
 // Zero dependencies — raw fetch to Stripe API + Supabase REST API
 // Actions: create_staff_account, check_staff_status, process_payment
 
+import { callerMembership } from "../_shared/supabaseRest.ts";
+
 const SB_URL = Deno.env.get("SUPABASE_URL") || "";
 const SB_ANON = Deno.env.get("SUPABASE_ANON_KEY") || "";
 const SB_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
@@ -54,16 +56,12 @@ Deno.serve(async (req) => {
     const user = await userRes.json();
 
     // Authz: confirm caller is a board_member and get tenant_id
-    const tu = await sbQuery("GET", "tenant_users", {
-      "user_id": `eq.${user.id}`,
-      "role": "eq.board_member",
-      "select": "tenant_id",
-    });
-    if (!tu?.tenant_id) {
+    const body = await req.json().catch(() => ({}));
+    const tu = await callerMembership(user.id, body.tenantId);
+    if (tu?.role !== "board_member") {
       return jsonResponse({ error: "Only board members can manage staff payments" }, 403);
     }
 
-    const body = await req.json();
     const { action, staffName, returnUrl } = body;
     const effectiveReturnUrl = returnUrl || `${SITE_URL}/association-team?tab=payroll`;
 
