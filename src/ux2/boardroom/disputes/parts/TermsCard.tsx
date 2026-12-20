@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { DisputeTerm } from '@/types/disputes';
 import { Button, Card, INPUT, RowMenu, SectionLabel, Why } from '../../../components';
 import type { TermSuggestion } from '../defaults';
@@ -54,7 +54,9 @@ function Panel({ kind, label, terms, onSave, onRemove }: { kind: Kind; label: st
 }
 
 /** What the board cannot trade, and where there is room to move. */
-export default function TermsCard({ terms, suggestions, onSave, onRemove, onKeep, className }: {
+export default function TermsCard({ terms, suggestions, onSave, onRemove, onKeep, className, top }: {
+  /** The trade form, when it is open. */
+  top?: ReactNode;
   terms: DisputeTerm[]; suggestions: TermSuggestion[]; onSave: (t: { id?: string; kind: Kind; body: string }) => void; onRemove: (id: string) => void;
   onKeep: (s: TermSuggestion[]) => void; className?: string;
 }) {
@@ -65,6 +67,7 @@ export default function TermsCard({ terms, suggestions, onSave, onRemove, onKeep
     <Card aria-label="Terms" className={className}>
       <SectionLabel>Hold the line, trade on terms</SectionLabel>
       <Why>No meeting in the middle. Halving an amount for one unit breaks equal treatment. The agreement comes from the right-hand list.</Why>
+      {top}
       {offer ? (
         <>
           <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">

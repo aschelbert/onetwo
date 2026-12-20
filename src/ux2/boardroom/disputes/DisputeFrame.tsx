@@ -1,11 +1,27 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { useTenantContext } from '@/components/TenantProvider';
+import { isBackendEnabled } from '@/lib/supabase';
+import { canEnterStep } from '@/lib/disputes/gates';
+import { useAuthStore } from '@/store/useAuthStore';
 import { useFinancialStore } from '@/store/useFinancialStore';
-import { useDisputesStore, type CloseHow } from '@/store/useDisputesStore';
+import { useLetterStore } from '@/store/useLetterStore';
+import { useDisputesStore, type Actor, type AgreedDraft, type CloseHow } from '@/store/useDisputesStore';
 import type { DisputeParty, Temperature } from '@/types/disputes';
 import { Button, Card, Chip, Field, INPUT, LinkButton, RowMenu, SectionLabel } from '../../components';
 import { dayLabel } from '../../home/calendar';
 import type { BoardRoomSnapshot } from '../metrics';
-import { disputedWhat, isHeard, nextMove, ORIGIN_PHRASE, ownerStatusLine, stepNumber, termSuggestions, unknownSuggestions, type TermSuggestion } from './defaults';
+import { addDays } from '../../runbook/model';
+import { ownerConcernOf } from '../../me/disputes/ownerView';
+import { disputedWhat, firstName, isHeard, nextMove, ORIGIN_PHRASE, ownerStatusLine, stepNumber, termSuggestions, unknownSuggestions, type TermSuggestion } from './defaults';
+import { currentAgreement, signatureState, signedAgreement, whoLabel } from './agreement';
+import { checkinDue, notHolding } from './checkin';
+import { promiseRows } from './rows';
+import AgreementCard from './AgreementCard';
+import CheckinForm from './CheckinForm';
+import SendSummaryForm from './SendSummaryForm';
+import TradeForm from './TradeForm';
+import PromisesCard from './parts/PromisesCard';
 import { assigneeOf, leadChoice } from './leads';
 import { useLeadRoster } from './useLeadRoster';
 import TemperatureScale from './parts/TemperatureScale';
@@ -20,7 +36,14 @@ import StallCard from './parts/StallCard';
 import OwnerSeesCard from './parts/OwnerSeesCard';
 import ChangeLeadForm from './parts/ChangeLeadForm';
 import CoachSlot from './parts/CoachSlot';
+import { useCoachStore } from '@/store/useCoachStore';
+import { channelOf, slotValues, type TalkChannel } from './coach/context';
+import { SAFETY_NOTE, talkSentence, type PlayResult } from './coach/talk';
+import StartTalk from './coach/StartTalk';
+import TalkMode from './coach/TalkMode';
 
+const unitKey = (u?: string | null) => (u ?? '').trim().toLowerCase();
+const MEDIATION_OFFER = 'We have not managed to state your concern in a way that feels right to you. Would you be open to a neutral mediator from outside the building?';
 const CLOSE_REASONS = ['Sorted out directly', 'Owner withdrew', 'Moved to a hearing', 'Moved to counsel'];
 type Panel = null | 'lead' | 'resolved' | 'mistake';
 
@@ -43,6 +66,29 @@ export default function DisputeFrame({ snap, disputeId, onBack, onOpenCase }: { 
   const [reason, setReason] = useState('');
   const [updating, setUpdating] = useState(false);
   const [editingSide, setEditingSide] = useState<string | null>(null);
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const [tradeOpen, setTradeOpen] = useState(false);
+  const [signing, setSigning] = useState(false);
+  const [sentNote, setSentNote] = useState<string | null>(null);
+  const [params, setParams] = useSearchParams();
+  const [talkChannel, setTalkChannel] = useState<TalkChannel | null>(null);
+  const coachPlays = useCoachStore(s => s.plays);
+  const tenant = useTenantContext();
+  const members = useAuthStore(s => s.buildingMembers);
+  const units = useFinancialStore(s => s.units);
+  const letters = useLetterStore(s => s.letters);
+  const agreement = currentAgreement(store.agreements, disputeId);
+  const signatures = useMemo(() => store.signatures.filter(x => x.disputeId === disputeId), [store.signatures, disputeId]);
+  const allSigned = !!agreement && signatureState(agreement, signatures).complete;
+  const actorOf: Actor = { id: me?.id ?? null, userId: snap.viewer.id, name: snap.viewer.name };
+  // The owner may sign last, from My Unit. The first board member to see every signature in sets the follow-through going, once.
+  useEffect(() => {
+    if (agreement && allSigned) void useDisputesStore.getState().completeAgreement(agreement.id, actorOf);
+  }, [agreement?.id, allSigned]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A refresh in talk mode still needs the library.
+  const talkParam = params.get('talk') === '1';
+  useEffect(() => { if (talkParam) void useCoachStore.getState().loadPlays(); }, [talkParam]);
 
   if (!d) {
     return (
@@ -68,9 +114,68 @@ export default function DisputeFrame({ snap, disputeId, onBack, onOpenCase }: { 
   const choice = leadChoice(c ?? {}, unit, roster);
   const assignee = c ? assigneeOf(c, roster) : undefined;
   const leftOut = assignee && assignee.id !== d.leadUserId ? assignee : undefined;
-  const move = nextMove(d, parties);
+  const move = nextMove(d, parties, { agreementOut: !!agreement });
   const feesPaused = d.feesPaused && lateFeeEnabled;
   const actor = me?.id ?? null;
+  const today = snap.today;
+  const first = firstName(owner?.displayName);
+  /** Whether the owner can read and answer under My Unit: the building has the owner screens, and someone signs in for that unit. */
+  const ownerSignsIn = isBackendEnabled ? store.roster.some(r => !!r.user_id && unitKey(r.unit) === unitKey(unit)) : members.some(m => unitKey(m.unit) === unitKey(unit));
+  const inApp = tenant?.features?.disputesOwner === true && !!unit && ownerSignsIn;
+  const signed = signedAgreement(store.agreements, d.id);
+  const sigState = agreement ? signatureState(agreement, signatures) : null;
+  const iSign = !!agreement && !!me && agreement.boardSigners.includes(me.id) && !sigState?.board.some(x => x.tenantUserId === me.id);
+  const tradeGate = canEnterStep(d, parties, 'trade', terms);
+  const notQuite = events.filter(e => e.kind === 'not_quite');
+  const offerMediator = open && !owner?.confirmedAt && notQuite.length >= 2;
+  const offerDrafted = letters.some(l => l.templateName === 'Mediation offer' && l.unitNumber === unit && (l.caseId ?? null) === (d.caseId ?? null));
+  const unitRow = units.find(u => u.number === unit);
+  const fees = (unitRow?.lateFees ?? []).map((f, index) => ({ index, amount: f.amount, date: f.date, gone: f.waived || !!f.paid })).filter(f => !f.gone);
+  const openInvoices = invoices.filter(i => i.unitNumber === unit && (i.status === 'sent' || i.status === 'overdue')).map(i => ({ id: i.id, label: i.description, balance: Math.round((i.amount - (i.paidAmount ?? 0)) * 100) / 100 }));
+  const linkedInvoice = openInvoices.find(i => (c?.linkedInvoiceIds ?? []).includes(i.id))?.id;
+  const promises = promiseRows(d.id, store.terms, store.plans, invoices, today);
+  const missed = promises.some(r => r.missed);
+  const byAgreement = !open && !!signed && d.step === 'closed';
+  const concern = owner ? ownerConcernOf(d, owner, { disputes: store.disputes, parties: store.parties, terms: store.terms, agreements: store.agreements, signatures: store.signatures, plans: store.plans, invoices, leadOf: () => lead, today }) : null;
+  const ownerLine = concern && !concern.nextPlain.startsWith('The board is reviewing') ? concern.nextPlain : ownerStatusLine(d, what, lateFeeEnabled);
+  const mailto = unitRow?.email ? (subject: string, body: string) => `mailto:${unitRow.email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}` : null;
+  const lastNotice = letters.find(l => l.templateName === 'Dispute notice' && l.unitNumber === unit);
+
+  const slots = slotValues(d, c, owner, lead, { unitCount, invoices, events });
+  const channel = talkChannel ?? channelOf(d.origin);
+  /** Talk mode is a state of this page, kept in the address so a phone refresh stays in it. */
+  const talking = params.get('talk') === '1' && open && drives;
+  const startTalk = (ch: TalkChannel) => { setTalkChannel(ch); void useCoachStore.getState().loadPlays(); setParams(prev => { const p = new URLSearchParams(prev); p.set('talk', '1'); return p; }); };
+  const endTalk = () => setParams(prev => { const p = new URLSearchParams(prev); p.delete('talk'); return p; }, { replace: true });
+  const saveTalk = async (end: Temperature, note: string, results: PlayResult[]) => {
+    const before = d.temperature;
+    if (end !== before) await store.setTemperature(d.id, end, actor);
+    await store.addEvent(d.id, { kind: 'talk', body: talkSentence(channel, first, note), tempBefore: before, tempAfter: end, createdBy: actor });
+    for (const r of results) {
+      await store.addEvent(d.id, { kind: 'play_used', playId: r.playId, moment: r.moment, tempBefore: r.tempBefore, tempAfter: r.tempAfter, createdBy: actor });
+      await useCoachStore.getState().recordResult(r.playId, r.cooled);
+    }
+  };
+  const endForSafety = async () => {
+    endTalk();
+    if (d.temperature !== 'hostile') await store.setTemperature(d.id, 'hostile', actor);
+    await store.addEvent(d.id, { kind: 'note', body: SAFETY_NOTE, createdBy: actor });
+  };
+
+  const openTrade = async () => {
+    if (d.step !== 'trade') { const gate = await store.setStep(d.id, 'trade', actor); if (!gate.ok) return; }
+    setTradeOpen(true);
+  };
+  const saveTrade = async (drafts: AgreedDraft[], review: boolean) => {
+    if (!(await store.saveAgreedTerms(d.id, drafts))) return;
+    setTradeOpen(false);
+    if (review) await store.setStep(d.id, 'agreement', actor);
+  };
+  const backToTerms = async () => { await store.setStep(d.id, 'trade', actor); setTradeOpen(true); };
+  const draftOffer = () => useLetterStore.getState().addLetter({
+    templateId: '', templateName: 'Mediation offer', recipient: owner?.displayName || `Unit ${unit}`, unitNumber: unit, subject: `A next step on ${what}`,
+    body: MEDIATION_OFFER, status: 'draft', sentDate: '', sentVia: 'In-app and email', createdBy: snap.viewer.name, caseId: d.caseId ?? null,
+  });
 
   const openSide = (p?: DisputeParty) => {
     if (!p) return;
@@ -97,8 +202,24 @@ export default function DisputeFrame({ snap, disputeId, onBack, onOpenCase }: { 
       { label: 'Change the lead', onSelect: () => setPanel('lead') },
       { label: 'Close: resolved without an agreement', onSelect: () => setPanel('resolved') },
       { label: 'Close: opened by mistake', danger: true, onSelect: () => setPanel('mistake') },
-    ] : [{ label: 'Reopen', onSelect: () => { void store.reopenDispute(d.id, actor); } }]),
+    ] : d.step === 'closed'
+      ? [{ label: 'Reopen at trading terms', onSelect: () => { void store.reopenAtTrade(d.id, actor); } }]
+      : [{ label: 'Reopen', onSelect: () => { void store.reopenDispute(d.id, actor); } }]),
   ];
+
+  if (talking) {
+    return (
+      <div data-page="ux2-boardroom-dispute" className="flex flex-col gap-5">
+        <TalkMode
+          dispute={d} plays={coachPlays} values={slots} ownerFirst={first} unit={unit} channel={channel}
+          onTemperature={t => { void store.setTemperature(d.id, t, actor); }} onBack={endTalk}
+          onSave={(end, note, results) => { void saveTalk(end, note, results); }} onSafetyEnd={() => { void endForSafety(); }}
+          onAddPlay={input => { void useCoachStore.getState().addOwnPlay(input); }}
+          onHear={d.step === 'hear' && owner ? () => { endTalk(); openSide(owner); } : undefined}
+        />
+      </div>
+    );
+  }
 
   return (
     <div data-page="ux2-boardroom-dispute" className="flex flex-col gap-5">
@@ -164,34 +285,95 @@ export default function DisputeFrame({ snap, disputeId, onBack, onOpenCase }: { 
 
       <Card tone="navy" aria-label="Next">
         <SectionLabel className="text-white/75">Next</SectionLabel>
-        {!open ? <p className="m-0 text-sm">This dispute is closed. Reopen it from the menu if the conversation starts again.</p>
-          : !drives ? <p className="m-0 text-sm">{lead?.name ?? 'Someone else'} is leading this. You can read it; only the lead moves it forward.</p> : (
-            <>
-              <p className="m-0 text-base font-semibold">{move.sentence}</p>
-              {move.kind === 'send_note' && (
-                <div className="flex flex-wrap items-center gap-3">
-                  <LinkButton to="/boardroom?tab=outbox" variant="ghost" size="sm">Open the draft</LinkButton>
-                  <button type="button" onClick={() => { void store.setStep(d.id, 'hear', actor); }} className="text-sm font-semibold text-white underline">It is sent</button>
-                </div>
-              )}
-              {move.kind === 'hear_owner' && <Button variant="ghost" size="sm" className="self-start" onClick={() => openSide(owner)}>Write down what they said</Button>}
-              {move.kind === 'hear_board' && <Button variant="ghost" size="sm" className="self-start" onClick={() => openSide(board)}>Write down the board's side</Button>}
-            </>
-          )}
+        {!open ? (
+          <p className="m-0 text-sm">{byAgreement
+            ? missed ? `A promise was missed on the Unit ${unit} agreement. Reopen at trading terms if it needs another conversation.` : 'Resolved by agreement. The promises are below.'
+            : 'This dispute is closed. Reopen it from the menu if the conversation starts again.'}</p>
+        ) : iSign ? (
+          <>
+            <p className="m-0 text-base font-semibold">Sign the agreement with Unit {unit}.</p>
+            <Button variant="ghost" size="sm" className="self-start" onClick={() => setSigning(true)}>Read and sign</Button>
+          </>
+        ) : !drives ? <p className="m-0 text-sm">{lead?.name ?? 'Someone else'} is leading this. You can read it; only the lead moves it forward.</p> : (
+          <>
+            <p className="m-0 text-base font-semibold">{move.kind === 'build' && !tradeGate.ok ? tradeGate.reason : move.sentence}</p>
+            {move.kind === 'send_note' && (
+              <div className="flex flex-wrap items-center gap-3">
+                <LinkButton to="/boardroom?tab=outbox" variant="ghost" size="sm">Open the draft</LinkButton>
+                <button type="button" onClick={() => { void store.setStep(d.id, 'hear', actor); }} className="text-sm font-semibold text-white underline">It is sent</button>
+              </div>
+            )}
+            {move.kind === 'hear_owner' && <Button variant="ghost" size="sm" className="self-start" onClick={() => openSide(owner)}>Write down what they said</Button>}
+            {move.kind === 'hear_board' && <Button variant="ghost" size="sm" className="self-start" onClick={() => openSide(board)}>Write down the board's side</Button>}
+            {(move.kind === 'write_summary' || move.kind === 'fix_summary') && !summaryOpen && <Button variant="ghost" size="sm" className="self-start" onClick={() => { setSummaryOpen(true); setSentNote(null); }}>Write the summary</Button>}
+            {move.kind === 'await_confirm' && (
+              <p className="m-0 text-sm">
+                {owner?.summarySentAt ? `Answer by ${dayLabel(addDays(owner.summarySentAt.slice(0, 10), 2))}. ` : ''}
+                {!summaryOpen && <button type="button" onClick={() => setSummaryOpen(true)} className="font-semibold text-white underline">Change it and resend</button>}
+              </p>
+            )}
+            {move.kind === 'build' && tradeGate.ok && !tradeOpen && <Button variant="ghost" size="sm" className="self-start" onClick={() => { void openTrade(); }}>Build the agreement</Button>}
+            {move.kind === 'await_signatures' && sigState && <p className="m-0 text-sm">{sigState.owner ? `${first} has signed.` : `${first} has not signed yet.`} {sigState.board.length} of {agreement?.boardSignaturesRequired} board members have signed.</p>}
+            {(d.step === 'hear' || d.step === 'confirm' || d.step === 'trade') && <StartTalk initial={channel} onStart={startTalk} onDark />}
+            {sentNote && !sigState?.owner && (
+              <p role="status" className="m-0 text-sm">
+                {sentNote}{' '}
+                {mailto && lastNotice && <a href={mailto(lastNotice.subject, lastNotice.body)} className="font-semibold text-white underline">Open in email</a>}
+              </p>
+            )}
+          </>
+        )}
       </Card>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
         <div className="contents lg:flex lg:flex-col lg:gap-5">
-          <SidesCard className="order-1" dispute={d} parties={parties} editing={editingSide} onEdit={setEditingSide} onSave={(p, v) => { void saveSide(p, v); }} />
-          <TermsCard className="order-2" terms={terms} suggestions={termSuggestions(d.disputeType, c, unitCount)} onSave={t => { void store.saveTerm(d.id, t); }} onRemove={id => { void store.removeTerm(id); }} onKeep={list => { void keep(list); }} />
+          {(d.step === 'agreement' || byAgreement) && (
+            <AgreementCard
+              className="order-1" owner={owner} unit={unit} terms={terms} agreement={byAgreement ? signed : agreement} signatures={signatures} roster={roster} me={me}
+              drives={drives && open} ownerCanSign={inApp} signing={signing} onSigning={setSigning}
+              onSend={(body, hash, ids) => { void store.sendAgreement(d.id, body, hash, ids, { actor: actorOf, what }).then(a => { if (a) setSentNote(inApp ? `Logged in the Outbox. The app does not email one unit, so let ${first} know it is waiting under My Unit.` : `${first} does not sign in the app. Print it, then record the signed paper copy.`); }); }}
+              onBack={() => { void backToTerms(); }}
+              onVoid={() => { if (agreement) void store.voidAgreement(agreement.id, actor).then(() => setTradeOpen(true)); }}
+              onSign={(typed, hash) => (agreement && me ? store.signAsBoard(agreement.id, me, typed, hash, actorOf) : Promise.resolve({ ok: false as const, error: 'failed' as const }))}
+              onPaper={(typed, file) => { if (agreement) void store.recordPaperSignature(agreement.id, typed, file, actorOf); }}
+            />
+          )}
+          {byAgreement && (
+            <PromisesCard
+              className="order-1" rows={promises} who={r => whoLabel(r.term, owner)}
+              canMark={r => r.term.termType !== 'payment_plan' && (drives || (!!me && r.term.ownerUserId === me.id))}
+              canReopen={drives && (missed || notHolding(d))} reopenWhy={missed ? 'A promise was missed.' : 'One side says it is not holding.'}
+              onDone={(id, proof) => { void store.markTermDone(id, proof, actorOf); }} onReopen={() => { void store.reopenAtTrade(d.id, actor); }}
+            />
+          )}
+          {byAgreement && checkinDue(d, today) && (
+            <CheckinForm className="order-1" what={what} ownerFirst={first} mine={d.checkin?.board} theirs={d.checkin?.owner} onAnswer={(holding, note) => { void store.recordCheckin(d.id, 'board', holding, note); }} />
+          )}
+          <SidesCard
+            className="order-1" dispute={d} parties={parties} editing={editingSide} onEdit={setEditingSide} onSave={(p, v) => { void saveSide(p, v); }}
+            notQuiteOn={notQuite.slice(-1)[0]?.createdAt ?? null}
+            top={summaryOpen && owner && open && drives ? (
+              <SendSummaryForm
+                owner={owner} lead={lead ?? me ?? { name: snap.viewer.name, title: '' }} today={today} inApp={inApp} onCancel={() => setSummaryOpen(false)}
+                onSend={lines => { void store.sendSummary(owner.id, lines, { actor: actorOf, what }).then(ok => { if (ok) { setSummaryOpen(false); setSentNote(`Logged in the Outbox. The app does not email one unit, so let ${first} know it is waiting under My Unit.`); } }); }}
+                onByHand={(lines, ok, said) => { setSummaryOpen(false); void store.recordAnswerByHand(owner.id, lines, ok, said, actor); }}
+              />
+            ) : undefined}
+          />
+          <TermsCard
+            className="order-2" terms={terms} suggestions={termSuggestions(d.disputeType, c, unitCount)} onSave={t => { void store.saveTerm(d.id, t); }} onRemove={id => { void store.removeTerm(id); }} onKeep={list => { void keep(list); }}
+            top={tradeOpen && open && drives && d.step === 'trade' ? (
+              <TradeForm owner={owner} terms={terms} roster={roster} unit={unit} fees={fees} invoices={openInvoices} defaultInvoiceId={linkedInvoice} onSave={(drafts, review) => { void saveTrade(drafts, review); }} onClose={() => setTradeOpen(false)} />
+            ) : undefined}
+          />
           <UnknownsCard className="order-3" unknowns={d.unknowns} suggestions={unknownSuggestions(d.disputeType)} onSave={next => { void store.saveUnknowns(d.id, next); }} />
           <TimelineCard className="order-8" dispute={d} events={events} comms={c?.comms ?? []} onAddNote={text => { void store.addEvent(d.id, { kind: 'note', body: text, createdBy: actor }); }} />
         </div>
         <div className="contents lg:flex lg:flex-col lg:gap-5">
-          <CoachSlot />
+          {open && <CoachSlot className="-order-1" dispute={d} values={slots} ownerFirst={first} canTalk={drives} onStartTalk={startTalk} onSafetyEnd={() => { void endForSafety(); }} />}
           <GroundRulesCard className="order-5" rules={d.groundRules} onSave={rules => { void store.saveGroundRules(d.id, rules); }} />
-          <StallCard className="order-6" />
-          <OwnerSeesCard className="order-7" line={ownerStatusLine(d, what, lateFeeEnabled)} />
+          <StallCard className="order-6" offer={offerMediator} drafted={offerDrafted} onDraft={draftOffer} />
+          <OwnerSeesCard className="order-7" line={ownerLine} inApp={inApp} />
         </div>
       </div>
       {open && !d.leadUserId && <p className="m-0 text-xs text-ux2-muted">Nobody on the board leads this yet. Until there is a neutral lead, any board member can keep it moving.</p>}
