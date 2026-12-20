@@ -107,6 +107,35 @@ describe('Funds', () => {
     expect((await within(inv).findByRole('status')).textContent).toContain('with a new link to pay online');
   });
 
+  it('an invoice can bill a vendor or outside party, on no unit, and is emailed to them', async () => {
+    emailUnitInvoice.mockReset();
+    emailUnitInvoice.mockResolvedValue({ sent: true, payLink: true });
+    renderAt('/funds?tab=income&section=invoices');
+    const balances = useFinancialStore.getState().units.map(u => u.balance);
+    const card = () => document.querySelector('[aria-label="Invoices"]') as HTMLElement;
+    fireEvent.click(within(card()).getByRole('button', { name: 'New invoice' }));
+    const form = screen.getByRole('form', { name: 'New invoice' });
+    fireEvent.change(within(form).getByLabelText('Bill to'), { target: { value: '+' } });
+    // No unit, so no charge type: it is an invoice to a named payer.
+    expect(within(form).queryByLabelText('Type')).toBeNull();
+    fireEvent.change(within(form).getByLabelText('Amount'), { target: { value: '840' } });
+    expect((within(form).getByRole('button', { name: 'Create and email' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(within(form).getByLabelText('Name'), { target: { value: 'Harbor Movers LLC' } });
+    fireEvent.change(within(form).getByLabelText('Email'), { target: { value: 'billing@harbor.example' } });
+    fireEvent.change(within(form).getByLabelText('What for'), { target: { value: 'Elevator pad damage' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Create and email' }));
+    const inv = useFinancialStore.getState().unitInvoices.find(i => i.payerName === 'Harbor Movers LLC')!;
+    expect(inv).toMatchObject({ type: 'other', unitNumber: '', payerEmail: 'billing@harbor.example', amount: 840 });
+    expect(useFinancialStore.getState().units.map(u => u.balance)).toEqual(balances);
+    expect(emailUnitInvoice).toHaveBeenCalledTimes(1);
+    expect(emailUnitInvoice.mock.calls[0][0]).toMatchObject({ id: inv.id, payerName: 'Harbor Movers LLC' });
+    expect((await within(card()).findByRole('status')).textContent).toContain('Invoice emailed to billing@harbor.example with a link to pay online');
+    expect(card().textContent).toContain('Harbor Movers LLC');
+    fireEvent.click(within(card()).getByRole('button', { name: `More for ${inv.id}` }));
+    expect(screen.getByRole('menuitem', { name: 'Email this invoice' })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: 'Open the unit ledger' })).toBeNull();
+  });
+
   it('a payment recorded from the ledger form posts through the store', () => {
     renderAt('/funds?tab=income');
     const unit = useFinancialStore.getState().units[0];
