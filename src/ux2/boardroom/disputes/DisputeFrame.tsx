@@ -41,6 +41,9 @@ import { channelOf, slotValues, type TalkChannel } from './coach/context';
 import { SAFETY_NOTE, talkSentence, type PlayResult } from './coach/talk';
 import StartTalk from './coach/StartTalk';
 import TalkMode from './coach/TalkMode';
+import MediationFrame from '../mediation/MediationFrame';
+import MediationStatus from '../mediation/MediationStatus';
+import { useMediationStore } from '@/store/useMediationStore';
 
 const unitKey = (u?: string | null) => (u ?? '').trim().toLowerCase();
 const MEDIATION_OFFER = 'We have not managed to state your concern in a way that feels right to you. Would you be open to a neutral mediator from outside the building?';
@@ -89,6 +92,11 @@ export default function DisputeFrame({ snap, disputeId, onBack, onOpenCase }: { 
   // A refresh in talk mode still needs the library.
   const talkParam = params.get('talk') === '1';
   useEffect(() => { if (talkParam) void useCoachStore.getState().loadPlays(); }, [talkParam]);
+  // A mediation between two owners is sealed: the mediator gets its own page, everyone else a status.
+  const sealed = d?.track === 'mediation';
+  const mediates = sealed && !!me && d?.leadUserId === me.id;
+  const boardStatus = useMediationStore(s => s.boardStatus[disputeId]);
+  useEffect(() => { if (sealed && !mediates) void useMediationStore.getState().loadBoardStatus(disputeId); }, [sealed, mediates, disputeId]);
 
   if (!d) {
     return (
@@ -99,6 +107,14 @@ export default function DisputeFrame({ snap, disputeId, onBack, onOpenCase }: { 
         <p className="m-0 text-sm text-ux2-muted">That dispute could not be found.</p>
       </div>
     );
+  }
+
+  if (sealed) {
+    if (mediates && me) return <MediationFrame snap={snap} dispute={d} me={me} onBack={onBack} onOpenCase={onOpenCase} />;
+    const mediator = roster.find(m => m.id === d.leadUserId);
+    // The units come from the database's status answer; on the demo building, from the title the form wrote.
+    const units = boardStatus?.units ?? [...d.title.matchAll(/Unit (\S+?)(?=[ :])/g)].map(m => m[1]).slice(0, 2);
+    return <MediationStatus dispute={d} units={units} mediatorName={mediator ? `${mediator.name}${mediator.title ? `, ${mediator.title}` : ''}` : d.leadRole ?? 'A board member'} onBack={onBack} />;
   }
 
   const c = snap.cases.find(x => x.id === d.caseId);

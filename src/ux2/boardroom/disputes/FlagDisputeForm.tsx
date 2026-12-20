@@ -12,6 +12,8 @@ import type { BoardRoomSnapshot } from '../metrics';
 import { actorNote, defaultTitle, disputedWhat, ORIGINS, originGuess, TEMPERATURE_HELP, TEMPERATURE_LABEL, type FlagOrigin } from './defaults';
 import { leadChoice, theTitle } from './leads';
 import { useLeadRoster } from './useLeadRoster';
+import { useTenantContext } from '@/components/TenantProvider';
+import OpenMediationFields from '../mediation/OpenMediationFields';
 
 const NO_UNIT = /^(common|n\/a)$/i;
 
@@ -36,6 +38,10 @@ export default function FlagDisputeForm({ snap, c, origin: preset, onClose, onOp
   const lateFeeEnabled = useFinancialStore(s => s.lateFeeEnabled);
   const saveError = useDisputesStore(s => s.saveError);
   const { roster, me } = useLeadRoster(snap.viewer);
+  // Between two owners the board is not a party, so it runs as a sealed mediation instead. Only where that is turned on.
+  const mediationOn = useTenantContext().features?.mediation === true;
+  const [between, setBetween] = useState<'board' | 'owners'>(disputeTypeForSituation(c.sitId) === 'neighbor_conflicts' ? 'owners' : 'board');
+  const twoOwners = mediationOn && between === 'owners';
 
   const guess = useMemo(() => originGuess(c), [c]);
   const [origin, setOrigin] = useState<FlagOrigin | ''>(preset ?? guess?.origin ?? '');
@@ -82,6 +88,12 @@ export default function FlagDisputeForm({ snap, c, origin: preset, onClose, onOp
         <h2 className="font-display text-xl font-semibold">Flag a dispute</h2>
         <span className="text-[13px] text-ux2-muted">Opens inside this action. The action stays open.</span>
       </div>
+      {mediationOn && (
+        <Group label="Who is this between?">
+          <PillTabs size="filter" surface="white" aria-label="Who is this between?" value={between} onChange={setBetween} tabs={[{ id: 'board', label: 'An owner and the board' }, { id: 'owners', label: 'Two owners' }]} />
+        </Group>
+      )}
+      {twoOwners ? <OpenMediationFields snap={snap} c={c} onClose={onClose} onOpened={onOpened} /> : <>
       <div className="grid grid-cols-1 gap-x-6 gap-y-4 md:grid-cols-2">
         <Group label="Where did it start?">
           <PillTabs size="filter" surface="white" aria-label="Where did it start?" value={origin} onChange={setOrigin} tabs={ORIGINS} />
@@ -142,6 +154,7 @@ export default function FlagDisputeForm({ snap, c, origin: preset, onClose, onOp
           <button type="button" onClick={() => setNoting(true)} className="text-sm font-semibold text-ux2-teal hover:underline md:ml-auto">Just make a note instead</button>
         </div>
       )}
+      </>}
     </Card>
   );
 }

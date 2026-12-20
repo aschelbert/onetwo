@@ -13,6 +13,8 @@ import { dayLabel } from '../../home/calendar';
 import { ONLINE_METHODS } from '../../funds/metrics';
 import { receiptRows, resalePacket, unitSummaries, type MeSnapshot, type UnitSummary } from '../metrics';
 import OwnerConcernCard from '../disputes/OwnerConcernCard';
+import MediationCard from '../mediation/MediationCard';
+import { useMyMediations } from '../mediation/useMyMediations';
 
 const lastPay = (u: UnitSummary) => [...u.unit.payments].sort((a, b) => b.date.localeCompare(a.date))[0];
 const autopayOn = (u: UnitSummary) => { const p = lastPay(u); return !!p && ONLINE_METHODS.includes((p.method || '').toLowerCase()); };
@@ -325,6 +327,8 @@ export default function UnitsTab({ snap }: { snap: MeSnapshot }) {
   const paid = shown.reduce((t, u) => t + u.paidThisYear.amount, 0);
   const allAutopay = shown.length > 0 && shown.every(autopayOn);
   const dueDay = snap.hoaDueDay;
+  // A matter between this owner and a neighbor, when there is one for a unit being shown.
+  const mediations = useMyMediations().filter(v => !v.yourUnit || shown.some(u => u.unit.number === v.yourUnit));
 
   if (units.length === 0) {
     return (
@@ -367,6 +371,8 @@ export default function UnitsTab({ snap }: { snap: MeSnapshot }) {
       <div className={`grid grid-cols-1 gap-4 ${shown.length > 1 ? 'lg:grid-cols-2' : ''}`}>
         {shown.map(u => <UnitCard key={u.unit.number} u={u} snap={snap} packetReady={packet.ready} packetTotal={packet.total} />)}
       </div>
+
+      {mediations.map(v => <MediationCard key={v.dispute.id} view={v} firstName={snap.viewer.name.trim().split(/\s+/)[0] ?? ''} />)}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <div className="flex flex-col gap-4">

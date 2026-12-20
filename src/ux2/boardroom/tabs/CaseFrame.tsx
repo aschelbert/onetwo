@@ -13,6 +13,8 @@ import { useTenantContext } from '@/components/TenantProvider';
 import { Button, Card, Chip, Inner, LinkButton, SectionLabel } from '../../components';
 import FlagDisputeForm from '../disputes/FlagDisputeForm';
 import { recentHardTalk, stepNumber, TEMPERATURE_LABEL, type FlagOrigin } from '../disputes/defaults';
+import { useLeadRoster } from '../disputes/useLeadRoster';
+import { STAGE_FOR_BOARD, stageOf } from '../mediation/stage';
 import { dayLabel } from '../../home/calendar';
 import { caseRows, type BoardRoomSnapshot, situationLabel } from '../metrics';
 
@@ -36,6 +38,8 @@ export default function CaseFrame({ snap, view, prefill, onBack, onOpenCase }: {
   const disputesOn = useTenantContext().features?.disputes === true && snap.viewer.isBoard;
   const dispute = useDisputesStore(s => (disputesOn && c ? s.disputes.find(d => d.caseId === c.id && d.status === 'open') : undefined));
   const [flagging, setFlagging] = useState<{ origin: FlagOrigin | null } | null>(null);
+  const { roster } = useLeadRoster(snap.viewer);
+  const mediator = dispute?.track === 'mediation' ? roster.find(m => m.id === dispute.leadUserId) : undefined;
   const canFlag = disputesOn && !!c && c.status !== 'closed' && !dispute;
   const hardTalk = canFlag && c ? recentHardTalk(c, snap.today) : null;
 
@@ -64,7 +68,13 @@ export default function CaseFrame({ snap, view, prefill, onBack, onOpenCase }: {
         {hardTalk && !flagging && (
           <p className="m-0 text-sm text-ux2-muted">Logged a hard conversation? <button type="button" onClick={() => setFlagging({ origin: hardTalk.origin })} className="font-semibold text-ux2-teal hover:underline">Flag a dispute</button></p>
         )}
-        {c && dispute && (
+        {c && dispute?.track === 'mediation' && (
+          <Inner data-mediation-strip className="flex flex-wrap items-center justify-between gap-2 text-sm text-ux2-ink">
+            <span>A sealed mediation is open on this action. Mediator: {mediator?.name ?? dispute.leadRole ?? 'a board member'}. Stage: {STAGE_FOR_BOARD[stageOf(dispute)]}.</span>
+            <LinkButton size="sm" to={`/boardroom?view=dispute:${dispute.id}`}>Open the mediation</LinkButton>
+          </Inner>
+        )}
+        {c && dispute && dispute.track !== 'mediation' && (
           <Inner data-dispute-strip className="flex flex-wrap items-center justify-between gap-2 text-sm text-ux2-ink">
             <span>A dispute is open on this action: {dispute.title}. Step {stepNumber(dispute.step)} of 5, {TEMPERATURE_LABEL[dispute.temperature]}.</span>
             <LinkButton size="sm" to={`/boardroom?view=dispute:${dispute.id}`}>Open the dispute</LinkButton>

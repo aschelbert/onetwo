@@ -7,6 +7,7 @@ import type { UnitInvoice } from '@/types/financial';
 import { planCurrent, planProgress } from './feePause';
 import { daysBetween } from '../../runbook/model';
 import { nextMove, stepDue, stepNumber, STEP_NAME, TEMPERATURE_LABEL } from './defaults';
+import { STAGE_FOR_BOARD, STAGE_NEXT, stageDue, stageOf } from '../mediation/stage';
 
 export interface DisputeRow {
   d: Dispute;
@@ -32,6 +33,15 @@ export function disputeRows(disputes: Dispute[], parties: DisputeParty[], cases:
     .filter(d => d.status === 'open')
     .map(d => {
       const c = cases.find(x => x.id === d.caseId);
+      if (d.track === 'mediation') {
+        // A sealed mediation: the stage and a date, read from the dispute row alone. Never who has answered, never what.
+        const stage = stageOf(d);
+        const due = stageDue(d);
+        return {
+          d, c, title: d.title, note: d.caseId ?? '', where: STAGE_FOR_BOARD[stage], temperature: 'Sealed mediation', next: STAGE_NEXT[stage],
+          leadUserId: d.leadUserId, leadRole: d.leadRole, due, overdue: !!due && daysBetween(today, due) < 0, priority: 'Medium' as const,
+        };
+      }
       const due = stepDue(d, events);
       const unit = d.unitNumber || c?.unit || '';
       return {
@@ -107,6 +117,8 @@ export function disputeAsks(
 ): DisputeAsk[] {
   const out: DisputeAsk[] = [];
   for (const d of src.disputes) {
+    // A mediation between two owners is sealed and has its own steps.
+    if (d.track === 'mediation') continue;
     const unit = d.unitNumber ? `Unit ${d.unitNumber}` : 'the unit';
     const leads = d.leadUserId === me.id;
     const out_ = src.agreements.find(a => a.disputeId === d.id && a.status === 'sent');

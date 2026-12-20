@@ -6,6 +6,7 @@ import type { AgendaDispute } from '../../home/agenda';
 import { useFinancialStore } from '@/store/useFinancialStore';
 import { disputeAsks } from './rows';
 import { useLeadRoster } from './useLeadRoster';
+import { mediatorDeadline } from '../mediation/stage';
 
 /**
  * What the disputes ask of the viewer, as dated items for the calendar. Empty
@@ -25,6 +26,14 @@ export function useMyDisputeDeadlines(): AgendaDispute[] {
   const { me } = useLeadRoster(viewer);
   return useMemo(() => {
     if (!on || !me) return [];
-    return disputeAsks(me, { disputes: store.disputes, parties: store.parties, events: store.events, terms: store.terms, plans: store.plans, agreements: store.agreements, signatures: store.signatures, invoices }, new Date().toISOString().slice(0, 10));
+    const today = new Date().toISOString().slice(0, 10);
+    const asks: AgendaDispute[] = disputeAsks(me, { disputes: store.disputes, parties: store.parties, events: store.events, terms: store.terms, plans: store.plans, agreements: store.agreements, signatures: store.signatures, invoices }, today);
+    // A sealed mediation asks only its mediator, and only from the dispute row.
+    for (const d of store.disputes) {
+      if (d.track !== 'mediation' || d.status !== 'open' || d.leadUserId !== me.id) continue;
+      const step = mediatorDeadline(d);
+      if (step) asks.push({ id: d.id, key: 'mediation', title: d.title, next: step.next, due: step.due, label: 'Mediation' });
+    }
+    return asks;
   }, [on, me, store.disputes, store.parties, store.events, store.terms, store.plans, store.agreements, store.signatures, invoices]);
 }

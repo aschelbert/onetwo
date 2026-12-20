@@ -31,6 +31,8 @@ import { type Dimension, type ScoreEvent } from '../score/stewardship';
 import { dayLabel } from './calendar';
 import CalendarView from './CalendarView';
 import SetupCard from '../setup/SetupCard';
+import { useMyMediations } from '../me/mediation/useMyMediations';
+import { homeChip } from '../me/mediation/ownerCopy';
 
 const STATUS_TONE: Record<RunbookCard['status'], ChipTone> = {
   overdue: 'red',
@@ -172,9 +174,16 @@ function AttentionChips({ set, role }: { set: CardSet; role: string }) {
   if (counts.newRequests) chips.push({ label: role === 'RESIDENT' ? 'Open requests' : 'New requests', count: counts.newRequests, tone: 'amber', path: role === 'RESIDENT' ? '/community?tab=requests' : '/issues' });
   if (counts.insuranceExpiring) chips.push({ label: 'Insurance expiring', count: counts.insuranceExpiring, tone: 'amber', path: '/building?tab=overview&section=insurance' });
   if (counts.votes) chips.push({ label: 'Votes open', count: counts.votes, tone: 'plum', path: '/community?tab=votes' });
-  if (chips.length === 0) return null;
+  // One chip for an owner with something waiting from a mediator. No title, no unit numbers.
+  const mediation = homeChip(useMyMediations());
+  if (chips.length === 0 && !mediation) return null;
   return (
     <div className="flex flex-wrap gap-2" aria-label="Needs attention">
+      {mediation && (
+        <button type="button" onClick={() => go('/my-unit')} className="rounded-full">
+          <Chip tone="navy">{mediation}</Chip>
+        </button>
+      )}
       {chips.map(c => (
         <button key={c.label} type="button" onClick={() => go(c.path)} className="rounded-full">
           <Chip tone={c.tone}>{c.label} · {c.count}</Chip>
