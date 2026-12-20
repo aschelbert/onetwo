@@ -2,6 +2,7 @@
 // Uses Supabase Admin API to generate reset link, sends it by email
 // Zero dependencies
 import { emailConfigured, sendEmail, suppressionReason } from "../_shared/email.ts";
+import { guardOrigin } from "../_shared/origin.ts";
 
 const SB_URL = Deno.env.get("SUPABASE_URL") || "";
 const SB_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
@@ -13,7 +14,7 @@ const cors = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, baggage, sentry-trace",
 };
 
-Deno.serve(async (req) => {
+Deno.serve(guardOrigin(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: cors });
   }
@@ -140,5 +141,4 @@ Deno.serve(async (req) => {
       status: 500, headers: { ...cors, "Content-Type": "application/json" },
     });
   }
-});
-
+}));

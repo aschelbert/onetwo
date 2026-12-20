@@ -12,6 +12,7 @@
 // page before the account exists). It can only ever produce an intent for an
 // amount in the price list, and an intent on its own charges nobody.
 
+import { guardOrigin } from "../_shared/origin.ts";
 import { cors, jsonResponse } from "../_shared/supabaseRest.ts";
 import { chargebee } from "../_shared/chargebee.ts";
 import { CHARGEBEE_SITE } from "../_shared/chargebee.ts";
@@ -33,7 +34,7 @@ async function trialDays(): Promise<number> {
   }
 }
 
-Deno.serve(async (req) => {
+Deno.serve(guardOrigin(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return jsonResponse({ error: "Method not allowed" }, 405);
 
@@ -97,4 +98,4 @@ Deno.serve(async (req) => {
     console.error("checkout-intent error:", err);
     return jsonResponse({ error: "We could not start the payment step. Please try again." }, 500);
   }
-});
+}));

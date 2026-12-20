@@ -14,6 +14,7 @@
 // someone else's address.
 
 import { emailConfigured, sendEmail } from "../_shared/email.ts";
+import { guardOrigin } from "../_shared/origin.ts";
 
 const INBOX = Deno.env.get("CONTACT_INBOX") || "";
 const SB_URL = Deno.env.get("SUPABASE_URL") || "";
@@ -104,7 +105,7 @@ function shell(inner: string): string {
 </div>`;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(guardOrigin(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsFor(req) });
   if (req.method !== "POST") return reply(req, { ok: false, error: "Method not allowed" }, 405);
 
@@ -195,4 +196,4 @@ Deno.serve(async (req) => {
 
   if (id) await markDelivered(id);
   return reply(req, { ok: true });
-});
+}));

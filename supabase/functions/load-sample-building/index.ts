@@ -4,6 +4,8 @@
 // sample data loaded yet. All rows are inserted with is_sample = true.
 // POST { action: "load" | "remove", tenant_id }
 
+import { guardOrigin } from "../_shared/origin.ts";
+
 const SB_URL = Deno.env.get("SUPABASE_URL") || "";
 const SB_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
 
@@ -219,7 +221,7 @@ function buildGLEntries(tenantId: string): Array<Record<string, unknown>> {
 
 // ─── Main handler ───
 
-Deno.serve(async (req) => {
+Deno.serve(guardOrigin(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: cors });
   }
@@ -248,7 +250,7 @@ Deno.serve(async (req) => {
       status: 500, headers: headers(),
     });
   }
-});
+}));
 
 async function loadSampleData(tenantId: string, _jwt: string) {
   const ah = adminHeaders();

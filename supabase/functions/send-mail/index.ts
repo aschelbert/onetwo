@@ -14,7 +14,8 @@ import { renderLetterPdf } from "../_shared/letterPdf.ts";
 import { pruneOldLetters, storeLetterPdf, storePrintPack } from "../_shared/letterStorage.ts";
 import { SELF_LABEL, emailPrintPack, isSelfPosted, selfDeliveryMethod } from "../_shared/printPack.ts";
 import { toStateCode } from "../_shared/usStates.ts";
-import { authUser, cors, jsonResponse, callerMembership, restGetOne, restWrite } from "../_shared/supabaseRest.ts";
+import { authUser, cors, jsonResponse, callerMembership, mailAccountKey, restGetOne, restWrite } from "../_shared/supabaseRest.ts";
+import { guardOrigin } from "../_shared/origin.ts";
 
 export const NOT_CONNECTED = "The building's mail account isn't connected. A board member connects DocuPost or LetterStream under Settings → Mailing.";
 
@@ -29,7 +30,7 @@ function address(name: unknown, a: unknown): Addr | null {
   return out.name && out.line1 && out.city && out.state && out.zip ? out : null;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(guardOrigin(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
 
   try {
@@ -57,6 +58,8 @@ Deno.serve(async (req) => {
     // ── 3. The building's vendor account ───────────────────
     const acct = await restGetOne("mail_provider_accounts", { "tenant_id": `eq.${tenantId}`, "select": "provider,api_id,api_key,status,funds_low_at,poster_name,poster_email" });
     const selfPosted = isSelfPosted(acct?.provider);
+    // The key is kept encrypted, apart from the row.
+    if (acct && isProvider(acct.provider)) acct.api_key = await mailAccountKey(tenantId);
     if (!selfPosted && (!acct?.api_key || !isProvider(acct.provider))) return jsonResponse({ error: NOT_CONNECTED, notConnected: true }, 400);
     const provider = acct.provider as "docupost" | "letterstream";
     const info = selfPosted ? { label: SELF_LABEL, portalUrl: "", needsPdfUrl: false } : PROVIDER_INFO[provider];
@@ -202,4 +205,4 @@ Deno.serve(async (req) => {
     console.error("send-mail error:", err);
     return jsonResponse({ error: "Internal server error", detail: String(err) }, 500);
   }
-});
+}));

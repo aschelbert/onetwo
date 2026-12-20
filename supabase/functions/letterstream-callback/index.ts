@@ -11,6 +11,7 @@
 import { applyScans, parsePush, type Scan } from "../_shared/letterstreamCallback.ts";
 import { saveMailRecord } from "../_shared/mailRecords.ts";
 import { restGetOne } from "../_shared/supabaseRest.ts";
+import { guardOrigin } from "../_shared/origin.ts";
 
 const answer = (success: boolean, reason: string, status = 200) =>
   new Response(JSON.stringify({ success, reason }), { status, headers: { "Content-Type": "application/json" } });
@@ -23,7 +24,7 @@ async function sameString(a: string, b: string): Promise<boolean> {
   return diff === 0;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(guardOrigin(async (req) => {
   if (req.method !== "POST") return answer(false, "POST only", 405);
   const expected = Deno.env.get("LETTERSTREAM_CALLBACK_KEY") || "";
   if (expected.length < 16) return answer(false, "Callback is not set up", 503);
@@ -57,4 +58,4 @@ Deno.serve(async (req) => {
     console.error("letterstream-callback error:", err);
     return answer(false, "Could not store data", 500);
   }
-});
+}));

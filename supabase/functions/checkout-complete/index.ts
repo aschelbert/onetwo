@@ -16,6 +16,7 @@
 // payment intent, and an intent can only ever be used once; a repeat finds
 // the subscription already there and answers that it is done.
 
+import { guardOrigin } from "../_shared/origin.ts";
 import { authUser, cors, jsonResponse } from "../_shared/supabaseRest.ts";
 import { CF_TENANT_ID, CHARGEBEE_SITE, chargebee } from "../_shared/chargebee.ts";
 import { dueTodayCents, resolveCheckout, trialDaysFrom } from "../_shared/checkoutPricing.ts";
@@ -57,7 +58,7 @@ async function liveSubscription(customerId: string): Promise<{ id: string; statu
 
 const name = (v: unknown): string => (typeof v === "string" ? v.trim().slice(0, 150) : "");
 
-Deno.serve(async (req) => {
+Deno.serve(guardOrigin(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return jsonResponse({ error: "Method not allowed" }, 405);
 
@@ -270,4 +271,4 @@ Deno.serve(async (req) => {
     console.error("checkout-complete error:", err);
     return jsonResponse({ error: "We could not start your subscription. Please try again." }, 500);
   }
-});
+}));

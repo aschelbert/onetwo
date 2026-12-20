@@ -17,11 +17,109 @@ export function jsonResponse(data: unknown, status = 200): Response {
 
 const serviceHeaders = { "apikey": SB_SERVICE_KEY, "Authorization": `Bearer ${SB_SERVICE_KEY}` };
 
-/** The signed-in user behind the request's bearer token, or null. */
+/** One claim from the bearer token. Only read after the auth server has accepted the token. */
+function bearerClaim(authHeader: string, claim: string): unknown {
+  try {
+    const part = authHeader.replace(/^Bearer\s+/i, "").split(".")[1] || "";
+    const b64 = part.replace(/-/g, "+").replace(/_/g, "/");
+    return JSON.parse(atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4)))[claim];
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * True when the caller has an authenticator app set up and this session has
+ * only given the password. The database refuses such a session (see the
+ * mfa_enforcement migration); a function works with the service role, so it
+ * has to refuse for itself. `user` is what /auth/v1/user answered for the
+ * same bearer token.
+ */
+// deno-lint-ignore no-explicit-any
+export function secondStepOwed(user: any, req: Request): boolean {
+  const factors = Array.isArray(user?.factors) ? user.factors : [];
+  // deno-lint-ignore no-explicit-any
+  if (!factors.some((f: any) => f?.status === "verified")) return false;
+  return bearerClaim(req.headers.get("Authorization") || "", "aal") !== "aal2";
+}
+
+/** How long after entering an authenticator code a high-risk action goes through without asking again. */
+export const RECENT_CODE_SECONDS = 600;
+
+/**
+ * True when a high-risk action (a refund, a change to where money is paid
+ * out) must wait for a fresh authenticator code: the caller has an
+ * authenticator and last gave a code more than RECENT_CODE_SECONDS ago. The
+ * token's `amr` claim says when each sign-in method was last used.
+ */
+// deno-lint-ignore no-explicit-any
+export function recentCodeOwed(user: any, req: Request, nowSeconds = Math.floor(Date.now() / 1000)): boolean {
+  const factors = Array.isArray(user?.factors) ? user.factors : [];
+  // deno-lint-ignore no-explicit-any
+  if (!factors.some((f: any) => f?.status === "verified")) return false;
+  const amr = bearerClaim(req.headers.get("Authorization") || "", "amr");
+  const last = (Array.isArray(amr) ? amr : [])
+    // deno-lint-ignore no-explicit-any
+    .filter((a: any) => typeof a?.method === "string" && a.method.includes("totp") && typeof a?.timestamp === "number")
+    // deno-lint-ignore no-explicit-any
+    .reduce((m: number, a: any) => Math.max(m, a.timestamp), 0);
+  return nowSeconds - last > RECENT_CODE_SECONDS;
+}
+
+/** What a function answers when recentCodeOwed. The app asks for the code and sends the request again. */
+export function recentCodeResponse(): Response {
+  return jsonResponse({ error: "Enter the code from your authenticator app to confirm this", code: "mfa_recent_required" }, 403);
+}
+
+/** True for a board member who has not set up an authenticator: they may not do high-risk actions at all. */
+// deno-lint-ignore no-explicit-any
+export function authenticatorMissing(user: any): boolean {
+  const factors = Array.isArray(user?.factors) ? user.factors : [];
+  // deno-lint-ignore no-explicit-any
+  return !factors.some((f: any) => f?.status === "verified");
+}
+
+/**
+ * Adds a line to the building's record of sensitive actions. Never throws:
+ * a refund that went out is not undone because the note about it failed.
+ */
+// deno-lint-ignore no-explicit-any
+export async function recordAudit(tenantId: string, user: any, role: string, action: string, target: string, details?: string): Promise<void> {
+  try {
+    const res = await fetch(`${SB_URL}/rest/v1/audit_log`, {
+      method: "POST",
+      headers: { ...serviceHeaders, "Content-Type": "application/json", "Prefer": "return=minimal" },
+      body: JSON.stringify({
+        tenant_id: tenantId,
+        actor_id: user?.id ?? null,
+        actor_name: String(user?.user_metadata?.name || user?.user_metadata?.full_name || user?.email || "Unknown").slice(0, 200),
+        actor_role: role || "member",
+        action,
+        target: String(target ?? "").slice(0, 200),
+        details: details ? String(details).slice(0, 500) : null,
+      }),
+    });
+    if (!res.ok) console.error("audit_log write failed:", action, await res.text());
+  } catch (err) {
+    console.error("audit_log write failed:", action, err);
+  }
+}
+
+/** What a function answers when secondStepOwed. */
+export function secondStepResponse(): Response {
+  return jsonResponse({ error: "Enter the code from your authenticator app to continue", code: "mfa_required" }, 401);
+}
+
+/**
+ * The signed-in user behind the request's bearer token, or null. Someone who
+ * still owes their authenticator code is not signed in yet.
+ */
 export async function authUser(req: Request): Promise<{ id: string; email?: string } | null> {
   const auth = req.headers.get("Authorization") || "";
   const res = await fetch(`${SB_URL}/auth/v1/user`, { headers: { "Authorization": auth, "apikey": SB_ANON } });
-  return res.ok ? await res.json() : null;
+  if (!res.ok) return null;
+  const user = await res.json();
+  return secondStepOwed(user, req) ? null : user;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -67,6 +165,22 @@ export const canManageBuilding = (tu: { role: string; is_account_owner?: boolean
 /** Text from a request, made safe to place in an HTML email. */
 export function escapeHtml(value: unknown): string {
   return String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] as string));
+}
+
+/**
+ * The building's mail vendor API key. It is kept encrypted (see the
+ * mail_keys_in_vault migration); mail_provider_accounts.api_key is always
+ * empty, and this is the only way to read the key. Empty when there is none.
+ */
+export async function mailAccountKey(tenantId: string): Promise<string> {
+  const res = await fetch(`${SB_URL}/rest/v1/rpc/mail_account_key`, {
+    method: "POST",
+    headers: { ...serviceHeaders, "Content-Type": "application/json" },
+    body: JSON.stringify({ p_tenant_id: tenantId }),
+  });
+  if (!res.ok) return "";
+  const key = await res.json().catch(() => null);
+  return typeof key === "string" ? key : "";
 }
 
 /** One row, or null when there is none. */

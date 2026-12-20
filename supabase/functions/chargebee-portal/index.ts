@@ -2,7 +2,8 @@
 // Creates a Chargebee Self-Serve Portal session for the current tenant.
 // Zero dependencies -- raw fetch to Chargebee API + Supabase REST/Auth.
 
-import { callerMembership } from "../_shared/supabaseRest.ts";
+import { callerMembership, secondStepOwed, secondStepResponse } from "../_shared/supabaseRest.ts";
+import { guardOrigin } from "../_shared/origin.ts";
 
 const SB_URL = Deno.env.get("SUPABASE_URL") || "";
 const SB_ANON = Deno.env.get("SUPABASE_ANON_KEY") || "";
@@ -47,7 +48,7 @@ function jsonResponse(data: unknown, status = 200) {
   });
 }
 
-Deno.serve(async (req) => {
+Deno.serve(guardOrigin(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: cors });
   }
@@ -62,6 +63,7 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: "Unauthorized" }, 401);
     }
     const user = await userRes.json();
+    if (secondStepOwed(user, req)) return secondStepResponse();
 
     // ── Authz: caller must be board_member ──
     const body = await req.json().catch(() => ({}));
@@ -120,4 +122,4 @@ Deno.serve(async (req) => {
     console.error("chargebee-portal error:", err);
     return jsonResponse({ error: String(err) }, 500);
   }
-});
+}));

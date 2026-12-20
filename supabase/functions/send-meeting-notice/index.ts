@@ -2,7 +2,8 @@
 // Sends a meeting notice email to all building members
 // Called from BoardRoomPage when scheduling or notifying about meetings
 import { EMAIL_NOT_CONFIGURED, emailConfigured, sendEmail } from "../_shared/email.ts";
-import { callerMembership } from "../_shared/supabaseRest.ts";
+import { callerMembership, secondStepOwed, secondStepResponse } from "../_shared/supabaseRest.ts";
+import { guardOrigin } from "../_shared/origin.ts";
 
 const SB_URL = Deno.env.get("SUPABASE_URL") || "";
 const SB_ANON = Deno.env.get("SUPABASE_ANON_KEY") || "";
@@ -14,7 +15,7 @@ const cors = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, baggage, sentry-trace",
 };
 
-Deno.serve(async (req) => {
+Deno.serve(guardOrigin(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: cors });
   }
@@ -31,6 +32,7 @@ Deno.serve(async (req) => {
       });
     }
     const user = await userRes.json();
+    if (secondStepOwed(user, req)) return secondStepResponse();
 
     // Get tenant
     const body = await req.json().catch(() => ({}));
@@ -164,4 +166,4 @@ Deno.serve(async (req) => {
       status: 500, headers: { ...cors, "Content-Type": "application/json" },
     });
   }
-});
+}));

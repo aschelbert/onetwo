@@ -10,8 +10,9 @@ import { canManageMail, getMailRecord, saveMailRecord, validRecordId } from "../
 import { APP_LINK_SECONDS, emailPrintPack, isSelfPosted } from "../_shared/printPack.ts";
 import { signLetterUrl } from "../_shared/letterStorage.ts";
 import { authUser, cors, jsonResponse, callerMembership, restGetOne } from "../_shared/supabaseRest.ts";
+import { guardOrigin } from "../_shared/origin.ts";
 
-Deno.serve(async (req) => {
+Deno.serve(guardOrigin(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
 
   try {
@@ -55,4 +56,4 @@ Deno.serve(async (req) => {
     console.error("mail-print-pack error:", err);
     return jsonResponse({ error: "Internal server error", detail: String(err) }, 500);
   }
-});
+}));

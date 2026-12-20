@@ -4,7 +4,8 @@ import { ADDON_MONTHLY } from "../_shared/checkoutPricing.ts";
 // Actions: change-plan, set-on-call, set-pm-seat, buy-setup, set-interval, cancel, reactivate
 // Zero dependencies -- raw fetch to Chargebee API + Supabase REST/Auth.
 
-import { callerMembership } from "../_shared/supabaseRest.ts";
+import { callerMembership, secondStepOwed, secondStepResponse } from "../_shared/supabaseRest.ts";
+import { guardOrigin } from "../_shared/origin.ts";
 
 const SB_URL = Deno.env.get("SUPABASE_URL") || "";
 const SB_ANON = Deno.env.get("SUPABASE_ANON_KEY") || "";
@@ -130,7 +131,7 @@ function jsonResponse(data: unknown, status = 200) {
   });
 }
 
-Deno.serve(async (req) => {
+Deno.serve(guardOrigin(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: cors });
   }
@@ -145,6 +146,7 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: "Unauthorized" }, 401);
     }
     const user = await userRes.json();
+    if (secondStepOwed(user, req)) return secondStepResponse();
 
     // ── Authz: confirm caller is board_member and get tenant_id ──
     const body = await req.json().catch(() => ({}));
@@ -529,4 +531,4 @@ Deno.serve(async (req) => {
     console.error("manage-subscription error:", err);
     return jsonResponse({ error: String(err) }, 500);
   }
-});
+}));

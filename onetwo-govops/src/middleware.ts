@@ -1,5 +1,6 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
+import { hasSecondStep } from '@/lib/mfa'
 
 const ADMIN_HOST = 'admin.getonetwo.com'
 const COOKIE_DOMAIN = process.env.NODE_ENV === 'production' ? '.getonetwo.com' : undefined
@@ -32,6 +33,16 @@ export async function middleware(request: NextRequest) {
   const tenantSlug = isTenantSubdomain ? parts[0] : null
 
   const { data: { user } } = await supabase.auth.getUser()
+
+  // The console asks for an authenticator code after the password or magic
+  // link. Someone who has not given it yet is sent to the page that sets it
+  // up or asks for it.
+  const secondStepRedirect = async (target: string) => {
+    if (await hasSecondStep(supabase)) return null
+    const mfaUrl = new URL('/auth/mfa', request.url)
+    mfaUrl.searchParams.set('redirect', target)
+    return NextResponse.redirect(mfaUrl)
+  }
 
   // --- Tenant subdomain routing (e.g., slug.getonetwo.com) ---
   if (tenantSlug) {
@@ -98,6 +109,8 @@ export async function middleware(request: NextRequest) {
       if (profile?.platform_role !== 'platform_admin') {
         return NextResponse.redirect(new URL('/unauthorized', request.url))
       }
+      const owed = await secondStepRedirect('/admin/dashboard')
+      if (owed) return owed
       return NextResponse.rewrite(url, { request, headers: supabaseResponse.headers })
     }
 
@@ -116,6 +129,8 @@ export async function middleware(request: NextRequest) {
       if (profile?.platform_role !== 'platform_admin') {
         return NextResponse.redirect(new URL('/unauthorized', request.url))
       }
+      const owed = await secondStepRedirect(path)
+      if (owed) return owed
     }
 
     return supabaseResponse
@@ -138,6 +153,8 @@ export async function middleware(request: NextRequest) {
     if (profile?.platform_role !== 'platform_admin') {
       return NextResponse.redirect(new URL('/unauthorized', request.url))
     }
+    const owed = await secondStepRedirect(request.nextUrl.pathname)
+    if (owed) return owed
   }
 
   // Protect /app routes (tenant app)

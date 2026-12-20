@@ -3,7 +3,8 @@
 // Supports single invite or bulk (array of invitees)
 // Zero dependencies — raw fetch
 import { emailConfigured, sendEmail } from "../_shared/email.ts";
-import { callerMembership } from "../_shared/supabaseRest.ts";
+import { callerMembership, secondStepOwed, secondStepResponse } from "../_shared/supabaseRest.ts";
+import { guardOrigin } from "../_shared/origin.ts";
 
 const SB_URL = Deno.env.get("SUPABASE_URL") || "";
 const SB_ANON = Deno.env.get("SUPABASE_ANON_KEY") || "";
@@ -45,7 +46,7 @@ async function sendInviteEmail(params: {
   return res.ok;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(guardOrigin(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: cors });
   }
@@ -62,6 +63,7 @@ Deno.serve(async (req) => {
       });
     }
     const user = await userRes.json();
+    if (secondStepOwed(user, req)) return secondStepResponse();
 
     // Get user's tenant membership — must be board_member or account owner (can_setup)
     const body = await req.json().catch(() => ({}));
@@ -254,5 +256,4 @@ Deno.serve(async (req) => {
       status: 500, headers: { ...cors, "Content-Type": "application/json" },
     });
   }
-});
-
+}));

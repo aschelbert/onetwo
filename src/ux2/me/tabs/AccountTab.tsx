@@ -10,6 +10,9 @@ import { myPreference, setMyPreference, type MyPreference } from '@/lib/marketin
 import { emailOffExplanation, myEmailOff, restoreMyEmail, type EmailOff } from '@/lib/emailStatus';
 import { passwordError } from '@/lib/passwordPolicy';
 import PasswordRules from '@/features/auth/PasswordRules';
+import { MfaSetup } from '@/features/auth/MfaScreens';
+import { mfaRequiredForRole, mfaStatus, removeAuthenticator } from '@/lib/mfa';
+import { recordSensitive } from '@/lib/auditTrail';
 import { SEATS } from '@/features/setup/invites';
 import { Button, Card, Chip, Inner, SectionLabel, Cell, Why, Field, INPUT } from '../../components';
 import StewardshipCard from '../../home/StewardshipCard';
@@ -210,6 +213,47 @@ function BoardSeatRow({ tenantId, live }: { tenantId: string; live: boolean }) {
   );
 }
 
+/**
+ * Two-step sign-in: a code from an authenticator app after the password.
+ * Board members cannot turn it off; MfaGate asks them to set it up. Everyone
+ * else may choose it here.
+ */
+export function TwoStepRow({ live, required }: { live: boolean; required: boolean }) {
+  const [factorId, setFactorId] = useState<string | null | undefined>(undefined);
+  const [setup, setSetup] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const load = () => { void mfaStatus().then(s => setFactorId(s.factorId)).catch(() => setFactorId(null)); };
+  useEffect(() => { if (live) load(); }, [live]);
+  if (!live) {
+    return <Inner className="flex flex-wrap items-center justify-between gap-3"><Cell title="Two-step sign-in" note="A code from an authenticator app after your password. Not part of the demo." /></Inner>;
+  }
+  const turnOff = async () => {
+    if (!factorId || !window.confirm('Turn off two-step sign-in? Your password alone will sign you in.')) return;
+    setBusy(true); setError('');
+    const problem = await removeAuthenticator(factorId);
+    setBusy(false);
+    if (problem) { setError(/aal2/i.test(problem) ? 'Sign out and back in with your code, then turn it off.' : problem); return; }
+    recordSensitive('security.two_step_off', 'Two-step sign-in', 'Turned off their own two-step sign-in');
+    load();
+  };
+  const on = !!factorId;
+  const note = factorId === undefined ? 'Checking…'
+    : on ? (required ? 'On · required for your role. Lost your phone? Email support@getonetwo.com.' : 'On · you enter a code from your authenticator app when you sign in')
+    : 'Off · add a code from an authenticator app to your sign-in';
+  return (
+    <Inner className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Cell title="Two-step sign-in" note={note} />
+        {factorId === null && <Button size="sm" variant="ghost" onClick={() => setSetup(true)}>Set up</Button>}
+        {on && !required && <Button size="sm" variant="ghost" disabled={busy} onClick={() => void turnOff()}>{busy ? 'Turning off…' : 'Turn off'}</Button>}
+      </div>
+      {error && <p role="alert" className="m-0 text-xs text-ux2-red-ink">{error}</p>}
+      {setup && <MfaSetup required={false} onDone={() => { setSetup(false); load(); recordSensitive('security.two_step_on', 'Two-step sign-in', 'Set up an authenticator app'); }} onCancel={() => setSetup(false)} cancelLabel="Not now" />}
+    </Inner>
+  );
+}
+
 function ProfileRow({ label, value, note, onSave, type = 'text', action = 'Change' }: { label: string; value: string; note?: string; onSave?: (v: string) => void; type?: string; action?: string }) {
   const [editing, setEditing] = useState(false);
   const [v, setV] = useState(value);
@@ -344,7 +388,7 @@ export default function AccountTab({ snap }: { snap: MeSnapshot }) {
             {snap.viewer.role === 'BOARD_MEMBER' && <BoardSeatRow tenantId={tenant.id} live={isBackendEnabled && !tenant.isDemo} />}
             <ProfileRow label="Phone" value={user.phone} note="for the directory and support calls only" type="tel" onSave={v => updateProfile({ phone: v })} />
             <PasswordRow live={isBackendEnabled && !tenant.isDemo} />
-            <ProfileRow label="Two-factor sign-in" value="off" note="set it up from the sign-in page" />
+            <TwoStepRow live={isBackendEnabled && !tenant.isDemo} required={mfaRequiredForRole(snap.viewer.role)} />
             <Inner className="flex items-center justify-between gap-3"><Cell title="Linked units" note={snap.viewer.linkedUnits.length ? snap.viewer.linkedUnits.map(u => `${u} · owner`).join(', ') : 'none'} /><Button size="sm" variant="ghost" onClick={() => navigate('/my-unit')}>My Unit</Button></Inner>
           </Card>
           <Card aria-label="Preferences" className="gap-2.5">

@@ -1,3 +1,4 @@
+import { guardOrigin } from "../_shared/origin.ts";
 // supabase/functions/calendar-feed/index.ts
 // GET endpoint that returns an ICS calendar feed for a tenant + role.
 // Authenticated via HMAC-signed token: base64url(tenantId:role:hmac)
@@ -133,7 +134,7 @@ function buildIcsFromEvents(
 
 // ── Handler ──────────────────────────────────────────────────────────────────
 
-Deno.serve(async (req: Request) => {
+Deno.serve(guardOrigin(async (req: Request) => {
   // CORS preflight
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: cors });
@@ -261,4 +262,4 @@ Deno.serve(async (req: Request) => {
       "Cache-Control": "private, max-age=3600",
     },
   });
-});
+}));

@@ -9,6 +9,7 @@
 // in signup_notifications), length limits, and every value from the request
 // escaped before it goes into the email.
 import { emailConfigured, sendEmail } from "../_shared/email.ts";
+import { guardOrigin } from "../_shared/origin.ts";
 
 const CONTACT_INBOX = Deno.env.get("CONTACT_INBOX") || "";
 const SB_URL = Deno.env.get("SUPABASE_URL") || "";
@@ -62,7 +63,7 @@ async function recordNotification(type: string, ipHash: string | null): Promise<
   if (!res.ok) console.error("signup_notifications insert failed:", res.status, (await res.text()).slice(0, 200));
 }
 
-Deno.serve(async (req) => {
+Deno.serve(guardOrigin(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: cors });
   }
@@ -228,4 +229,4 @@ Deno.serve(async (req) => {
       headers: { ...cors, "Content-Type": "application/json" },
     });
   }
-});
+}));

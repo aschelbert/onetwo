@@ -4,7 +4,8 @@
 // refund_unit_invoice posts the same entries the app posts (the charge was
 // wrong: Dr income / Cr bank, anything still open cancelled, invoice void).
 
-import { callerMembership } from "../_shared/supabaseRest.ts";
+import { authenticatorMissing, callerMembership, recentCodeOwed, recentCodeResponse, recordAudit, secondStepOwed, secondStepResponse } from "../_shared/supabaseRest.ts";
+import { guardOrigin } from "../_shared/origin.ts";
 
 const SB_URL = Deno.env.get("SUPABASE_URL") || "";
 const SB_ANON = Deno.env.get("SUPABASE_ANON_KEY") || "";
@@ -40,7 +41,7 @@ function jsonResponse(data: unknown, status = 200) {
   });
 }
 
-Deno.serve(async (req) => {
+Deno.serve(guardOrigin(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: cors });
   }
@@ -55,6 +56,7 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: "Unauthorized" }, 401);
     }
     const user = await userRes.json();
+    if (secondStepOwed(user, req)) return secondStepResponse();
 
     // Authz: confirm caller is a board_member
     const body = await req.json().catch(() => ({}));
@@ -63,6 +65,9 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: "Only board members can process refunds" }, 403);
     }
     const tenantId = tu.tenant_id;
+    // Money leaving the building: the authenticator code must be fresh.
+    if (authenticatorMissing(user)) return jsonResponse({ error: "Set up two-step sign-in before refunding a payment", code: "mfa_setup_required" }, 403);
+    if (recentCodeOwed(user, req)) return recentCodeResponse();
 
     const { invoiceId, reason } = body;
     if (!invoiceId) {
@@ -138,6 +143,7 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: `The refund went out but could not be posted to the ledger: ${err.slice(0, 200)}`, stripeRefundId }, 500);
     }
     const posted = await rpcRes.json();
+    await recordAudit(tenantId, user, tu.role, "payment.refunded", String(invoice.id), `Refunded ${posted?.refund_amount ?? invoice.amount}${reason ? `: ${reason}` : ""}`);
 
     return jsonResponse({
       success: true,
@@ -154,4 +160,4 @@ Deno.serve(async (req) => {
       headers: { ...cors, "Content-Type": "application/json" },
     });
   }
-});
+}));

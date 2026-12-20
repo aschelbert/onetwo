@@ -4,6 +4,7 @@
 
 import { createClient } from '@supabase/supabase-js';
 import * as Sentry from '@sentry/react';
+import { isFunctionCall, withFreshCode } from '@/lib/stepUp';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string;
@@ -39,10 +40,20 @@ export function withTenantHeader(input: RequestInfo | URL, init?: RequestInit): 
   return { ...init, headers };
 }
 
+const urlOf = (input: RequestInfo | URL): string => (typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+
+/** Every request the client makes. Edge function calls may stop to ask for the authenticator code (see stepUp.ts). */
+function clientFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  if (!isFunctionCall(urlOf(input))) return fetch(input, withTenantHeader(input, init));
+  return withFreshCode(
+    (i) => fetch(input, i),
+    init,
+    async () => (await supabase?.auth.getSession())?.data.session?.access_token ?? null,
+  );
+}
+
 export const supabase = supabaseUrl && supabaseAnonKey
-  ? createClient(supabaseUrl, supabaseAnonKey, {
-      global: { fetch: (input, init) => fetch(input, withTenantHeader(input, init)) },
-    })
+  ? createClient(supabaseUrl, supabaseAnonKey, { global: { fetch: clientFetch } })
   : null;
 
 export const isBackendEnabled = !!supabase;

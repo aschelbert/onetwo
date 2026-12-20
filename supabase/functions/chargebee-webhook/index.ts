@@ -4,6 +4,7 @@
 
 import { reportSignupConversion } from "../_shared/openaiAds.ts";
 import { ADDON_MONTHLY, PLAN_MONTHLY as PLAN_DOLLARS } from "../_shared/checkoutPricing.ts";
+import { guardOrigin } from "../_shared/origin.ts";
 
 const SB_URL = Deno.env.get("SUPABASE_URL") || "";
 const SB_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
@@ -246,7 +247,7 @@ async function markEvent(eventId: string, status: string, errorMessage?: string)
   await sbQuery("PATCH", `chargebee_webhook_events?event_id=eq.${eventId}`, {}, body);
 }
 
-Deno.serve(async (req) => {
+Deno.serve(guardOrigin(async (req) => {
   // ── Basic auth check ──
   const authHeader = req.headers.get("Authorization") || "";
   if (WEBHOOK_USER && WEBHOOK_PASS) {
@@ -950,4 +951,4 @@ Deno.serve(async (req) => {
     status: 200,
     headers: { "Content-Type": "application/json" },
   });
-});
+}));

@@ -18,6 +18,7 @@ import { bandFor, computeScorecard } from '../../score/stewardship';
 import { ONLINE_METHODS } from '../../funds/metrics';
 import type { BuildingSnapshot } from '../metrics';
 import { useOnCallAdvisor } from '../useOnCallAdvisor';
+import { recordSensitive } from '@/lib/auditTrail';
 
 type Section = 'units' | 'board' | 'management' | 'staff' | 'emergency';
 const initials = (name: string) => name.split(' ').filter(Boolean).slice(0, 2).map(p => p[0]?.toUpperCase() ?? '').join('');
@@ -211,6 +212,7 @@ export default function DirectoryTab({ snap, section, onSection, isBoard }: { sn
   const exportList = () => {
     const csv = ['Unit,Owner,Email,Phone,Monthly,Balance', ...units.map(u => [u.number, u.owner, u.email, u.phone, u.monthlyFee, u.balance].map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(','))].join('\n');
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = `directory-${snap.today}.csv`; a.click(); URL.revokeObjectURL(a.href);
+    recordSensitive('data.exported', 'Directory', `${units.length} units with owner names, emails, phones and balances`);
   };
   const vendorFor = (re: RegExp) => vendors.find(v => v.status === 'active' && re.test(`${v.name} ${v.service}`));
   const president = snap.board.find(b => b.role === 'President') ?? snap.board[0];

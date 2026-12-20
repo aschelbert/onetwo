@@ -8,6 +8,7 @@
 
 import { authUser, canManageBuilding, cors, escapeHtml, jsonResponse, membershipIn, restGetOne } from "../_shared/supabaseRest.ts";
 import { sendEmail } from "../_shared/email.ts";
+import { guardOrigin } from "../_shared/origin.ts";
 
 const STRIPE_KEY = Deno.env.get("STRIPE_SECRET_KEY") || "";
 const SITE_URL = Deno.env.get("SITE_URL") || "https://app.getonetwo.com";
@@ -16,7 +17,7 @@ const SB_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-Deno.serve(async (req) => {
+Deno.serve(guardOrigin(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: cors });
   }
@@ -221,5 +222,4 @@ Deno.serve(async (req) => {
     console.error("send-unit-invoice error:", err);
     return jsonResponse({ error: String(err) }, 500);
   }
-});
-
+}));

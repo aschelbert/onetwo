@@ -12,6 +12,9 @@
 // prices keep their last length for when the trial is switched back on.
 // Zero dependencies -- raw fetch to Chargebee API + Supabase REST/Auth.
 
+import { secondStepOwed, secondStepResponse } from "../_shared/supabaseRest.ts";
+import { guardOrigin } from "../_shared/origin.ts";
+
 const SB_URL = Deno.env.get("SUPABASE_URL") || "";
 const SB_ANON = Deno.env.get("SUPABASE_ANON_KEY") || "";
 const SB_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
@@ -157,7 +160,7 @@ async function isServiceCaller(authHeader: string): Promise<boolean> {
   return res.ok;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(guardOrigin(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return jsonResponse({ error: "Method not allowed" }, 405);
 
@@ -178,6 +181,7 @@ Deno.serve(async (req) => {
       if (!userRes.ok) return jsonResponse({ error: "Not signed in" }, 401);
       const user = await userRes.json();
       if (!user?.id) return jsonResponse({ error: "Not signed in" }, 401);
+      if (secondStepOwed(user, req)) return secondStepResponse();
 
       const adminRes = await sbService(
         "GET",
@@ -261,4 +265,4 @@ Deno.serve(async (req) => {
     console.error("chargebee-trial-settings error:", err);
     return jsonResponse({ error: String(err) }, 500);
   }
-});
+}));
