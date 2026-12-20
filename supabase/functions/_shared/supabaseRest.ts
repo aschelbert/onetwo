@@ -43,6 +43,68 @@ export function secondStepOwed(user: any, req: Request): boolean {
   return bearerClaim(req.headers.get("Authorization") || "", "aal") !== "aal2";
 }
 
+/** How long after entering an authenticator code a high-risk action goes through without asking again. */
+export const RECENT_CODE_SECONDS = 600;
+
+/**
+ * True when a high-risk action (a refund, a change to where money is paid
+ * out) must wait for a fresh authenticator code: the caller has an
+ * authenticator and last gave a code more than RECENT_CODE_SECONDS ago. The
+ * token's `amr` claim says when each sign-in method was last used.
+ */
+// deno-lint-ignore no-explicit-any
+export function recentCodeOwed(user: any, req: Request, nowSeconds = Math.floor(Date.now() / 1000)): boolean {
+  const factors = Array.isArray(user?.factors) ? user.factors : [];
+  // deno-lint-ignore no-explicit-any
+  if (!factors.some((f: any) => f?.status === "verified")) return false;
+  const amr = bearerClaim(req.headers.get("Authorization") || "", "amr");
+  const last = (Array.isArray(amr) ? amr : [])
+    // deno-lint-ignore no-explicit-any
+    .filter((a: any) => typeof a?.method === "string" && a.method.includes("totp") && typeof a?.timestamp === "number")
+    // deno-lint-ignore no-explicit-any
+    .reduce((m: number, a: any) => Math.max(m, a.timestamp), 0);
+  return nowSeconds - last > RECENT_CODE_SECONDS;
+}
+
+/** What a function answers when recentCodeOwed. The app asks for the code and sends the request again. */
+export function recentCodeResponse(): Response {
+  return jsonResponse({ error: "Enter the code from your authenticator app to confirm this", code: "mfa_recent_required" }, 403);
+}
+
+/** True for a board member who has not set up an authenticator: they may not do high-risk actions at all. */
+// deno-lint-ignore no-explicit-any
+export function authenticatorMissing(user: any): boolean {
+  const factors = Array.isArray(user?.factors) ? user.factors : [];
+  // deno-lint-ignore no-explicit-any
+  return !factors.some((f: any) => f?.status === "verified");
+}
+
+/**
+ * Adds a line to the building's record of sensitive actions. Never throws:
+ * a refund that went out is not undone because the note about it failed.
+ */
+// deno-lint-ignore no-explicit-any
+export async function recordAudit(tenantId: string, user: any, role: string, action: string, target: string, details?: string): Promise<void> {
+  try {
+    const res = await fetch(`${SB_URL}/rest/v1/audit_log`, {
+      method: "POST",
+      headers: { ...serviceHeaders, "Content-Type": "application/json", "Prefer": "return=minimal" },
+      body: JSON.stringify({
+        tenant_id: tenantId,
+        actor_id: user?.id ?? null,
+        actor_name: String(user?.user_metadata?.name || user?.user_metadata?.full_name || user?.email || "Unknown").slice(0, 200),
+        actor_role: role || "member",
+        action,
+        target: String(target ?? "").slice(0, 200),
+        details: details ? String(details).slice(0, 500) : null,
+      }),
+    });
+    if (!res.ok) console.error("audit_log write failed:", action, await res.text());
+  } catch (err) {
+    console.error("audit_log write failed:", action, err);
+  }
+}
+
 /** What a function answers when secondStepOwed. */
 export function secondStepResponse(): Response {
   return jsonResponse({ error: "Enter the code from your authenticator app to continue", code: "mfa_required" }, 401);

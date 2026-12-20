@@ -14,6 +14,7 @@
 // secret. Deploy with JWT verification off: Brevo's call carries no JWT.
 
 import { restWrite } from "../_shared/supabaseRest.ts";
+import { guardOrigin } from "../_shared/origin.ts";
 
 const TOKEN = Deno.env.get("BREVO_WEBHOOK_TOKEN") || "";
 
@@ -61,7 +62,7 @@ async function record(e: Record<string, unknown>): Promise<boolean> {
   return await restWrite("POST", "email_suppressions?on_conflict=email", { email, reason, suppressed_at: eventTime(e) }, prefer);
 }
 
-Deno.serve(async (req) => {
+Deno.serve(guardOrigin(async (req) => {
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
   const given = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
   if (!sameToken(given)) return json({ error: "Unauthorized" }, 401);
@@ -75,4 +76,4 @@ Deno.serve(async (req) => {
   for (const e of events) if (!(await record(e))) failed++;
   // A 5xx makes Brevo deliver the batch again later
   return failed ? json({ error: "Could not record every event" }, 500) : json({ received: events.length });
-});
+}));

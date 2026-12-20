@@ -19,6 +19,7 @@
 // it answers 403 unless STAFF_PAYOUTS_ENABLED is "true" for the project.
 
 import { authUser, callerMembership, cors, jsonResponse, restGetOne, restWrite } from "../_shared/supabaseRest.ts";
+import { guardOrigin } from "../_shared/origin.ts";
 
 const STRIPE_KEY = Deno.env.get("STRIPE_SECRET_KEY") || "";
 const SITE_URL = Deno.env.get("SITE_URL") || "https://app.getonetwo.com";
@@ -58,7 +59,7 @@ function staffOf(tenantId: string, staffId: string) {
   });
 }
 
-Deno.serve(async (req) => {
+Deno.serve(guardOrigin(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: cors });
   }
@@ -221,4 +222,4 @@ Deno.serve(async (req) => {
     console.error("staff-payment error:", err);
     return jsonResponse({ error: "Something went wrong" }, 500);
   }
-});
+}));

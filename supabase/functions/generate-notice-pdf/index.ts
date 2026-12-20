@@ -1,3 +1,4 @@
+import { guardOrigin } from "../_shared/origin.ts";
 // supabase/functions/generate-notice-pdf/index.ts
 // Stub: Returns a placeholder PDF generation response
 // In production, this would use Puppeteer or a PDF library to render the notice
@@ -7,7 +8,7 @@ const cors = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, baggage, sentry-trace",
 };
 
-Deno.serve(async (req) => {
+Deno.serve(guardOrigin(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: cors });
   }
@@ -40,4 +41,4 @@ Deno.serve(async (req) => {
       { status: 500, headers: { ...cors, "Content-Type": "application/json" } },
     );
   }
-});
+}));

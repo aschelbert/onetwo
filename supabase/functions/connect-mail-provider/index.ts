@@ -13,7 +13,8 @@
 
 import { PROVIDER_INFO, PROVIDERS, isProvider, maskCredential, providerIsOpen, verifyCredentials, type MailProviderId } from "../_shared/mailProvider.ts";
 import { SELF, SELF_LABEL, isSelfPosted } from "../_shared/printPack.ts";
-import { authUser, cors, jsonResponse, callerMembership, mailAccountKey, restGetOne, restWrite } from "../_shared/supabaseRest.ts";
+import { authUser, cors, jsonResponse, callerMembership, mailAccountKey, recordAudit, restGetOne, restWrite } from "../_shared/supabaseRest.ts";
+import { guardOrigin } from "../_shared/origin.ts";
 
 type Row = { provider: MailProviderId | "self"; poster_name: string | null; poster_email: string | null; api_id: string | null; api_key: string; status: string; connected_at: string; last_verified_at: string | null; last_error: string | null; funds_low_at: string | null; balance_cents: number | null; balance_recorded_at: string | null };
 
@@ -51,7 +52,7 @@ async function account(tenantId: string): Promise<Row | null> {
   return row;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(guardOrigin(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
 
   try {
@@ -84,6 +85,7 @@ Deno.serve(async (req) => {
           funds_low_at: null, balance_cents: null, balance_recorded_at: null,
         }, "resolution=merge-duplicates,return=minimal");
         if (!ok) return jsonResponse({ error: "Could not save the choice to print and post" }, 500);
+        await recordAudit(tenantId, user, tu.role, "mail.vendor_changed", "Mail account", "Chose to print and post");
         return jsonResponse({ ...statusPayload(await account(tenantId)), verified: true, note: null });
       }
       if (!isProvider(provider)) return jsonResponse({ error: "Choose print and post, DocuPost or LetterStream" }, 400);
@@ -129,6 +131,7 @@ Deno.serve(async (req) => {
       };
       const ok = await restWrite("POST", "mail_provider_accounts?on_conflict=tenant_id", row, "resolution=merge-duplicates,return=minimal");
       if (!ok) return jsonResponse({ error: `Could not save the ${info.label} credentials` }, 500);
+      await recordAudit(tenantId, user, tu.role, "mail.vendor_changed", "Mail account", `Connected ${info.label}`);
 
       const note = verified ? null : check.ok === "pending" ? `Saved. ${check.reason}` : `Saved, but not yet verified: ${check.reason}`;
       return jsonResponse({ ...statusPayload(await account(tenantId)), verified, note });
@@ -165,6 +168,7 @@ Deno.serve(async (req) => {
     if (action === "disconnect") {
       const ok = await restWrite("DELETE", `mail_provider_accounts?tenant_id=eq.${tenantId}`);
       if (!ok) return jsonResponse({ error: "Could not remove the mail account" }, 500);
+      await recordAudit(tenantId, user, tu.role, "mail.vendor_changed", "Mail account", "Disconnected the mail account");
       return jsonResponse(statusPayload(null));
     }
 
@@ -173,4 +177,4 @@ Deno.serve(async (req) => {
     console.error("connect-mail-provider error:", err);
     return jsonResponse({ error: "Internal server error", detail: String(err) }, 500);
   }
-});
+}));

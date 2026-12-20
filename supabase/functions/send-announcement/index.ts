@@ -3,6 +3,7 @@
 // Called by board members when posting an announcement with "also send via email" checked
 import { EMAIL_NOT_CONFIGURED, emailConfigured, sendEmail } from "../_shared/email.ts";
 import { callerMembership, secondStepOwed, secondStepResponse } from "../_shared/supabaseRest.ts";
+import { guardOrigin } from "../_shared/origin.ts";
 
 const SB_URL = Deno.env.get("SUPABASE_URL") || "";
 const SB_ANON = Deno.env.get("SUPABASE_ANON_KEY") || "";
@@ -78,7 +79,7 @@ function buildText(params: {
   return `${params.title}\n[${catLabel}] — ${params.buildingName}\n\n${params.body}\n\nPosted by ${params.postedBy}\n\nView in the Community Room: ${SITE_URL}\n\nPowered by ONE two HOA GovOps`;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(guardOrigin(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: cors });
   }
@@ -214,4 +215,4 @@ Deno.serve(async (req) => {
       status: 500, headers: { ...cors, "Content-Type": "application/json" },
     });
   }
-});
+}));

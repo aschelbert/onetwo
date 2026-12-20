@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-route
 import { useAuthStore } from '@/store/useAuthStore';
 import { supabase, isBackendEnabled } from '@/lib/supabase';
 import MfaGate from '@/features/auth/MfaGate';
+import SessionGuards from '@/features/auth/SessionGuards';
 import { needsMfaCode } from '@/lib/mfa';
 import type { Role } from '@/types/auth';
 import ErrorBoundary from '@/components/ErrorBoundary';
@@ -238,6 +239,7 @@ export default function App() {
     <BrowserRouter>
       <AuthListener />
       <MfaGate>
+      <SessionGuards />
       <Routes>
         {/* Public */}
         {/* Landing page is served by static index.html via Vite middleware */}

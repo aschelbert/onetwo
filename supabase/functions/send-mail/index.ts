@@ -15,6 +15,7 @@ import { pruneOldLetters, storeLetterPdf, storePrintPack } from "../_shared/lett
 import { SELF_LABEL, emailPrintPack, isSelfPosted, selfDeliveryMethod } from "../_shared/printPack.ts";
 import { toStateCode } from "../_shared/usStates.ts";
 import { authUser, cors, jsonResponse, callerMembership, mailAccountKey, restGetOne, restWrite } from "../_shared/supabaseRest.ts";
+import { guardOrigin } from "../_shared/origin.ts";
 
 export const NOT_CONNECTED = "The building's mail account isn't connected. A board member connects DocuPost or LetterStream under Settings → Mailing.";
 
@@ -29,7 +30,7 @@ function address(name: unknown, a: unknown): Addr | null {
   return out.name && out.line1 && out.city && out.state && out.zip ? out : null;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(guardOrigin(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
 
   try {
@@ -204,4 +205,4 @@ Deno.serve(async (req) => {
     console.error("send-mail error:", err);
     return jsonResponse({ error: "Internal server error", detail: String(err) }, 500);
   }
-});
+}));

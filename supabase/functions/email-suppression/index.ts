@@ -15,6 +15,7 @@
 
 import { emailConfigured, suppressionReason, unblockAtProvider } from "../_shared/email.ts";
 import { authUser, canManageBuilding, cors, jsonResponse, membershipIn, restWrite } from "../_shared/supabaseRest.ts";
+import { guardOrigin } from "../_shared/origin.ts";
 
 const SB_URL = Deno.env.get("SUPABASE_URL") || "";
 const SB_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
@@ -44,7 +45,7 @@ async function restore(email: string): Promise<Response> {
   return jsonResponse({ success: true });
 }
 
-Deno.serve(async (req) => {
+Deno.serve(guardOrigin(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return jsonResponse({ error: "Method not allowed" }, 405);
 
@@ -72,4 +73,4 @@ Deno.serve(async (req) => {
   }
 
   return jsonResponse({ error: "Unknown action" }, 400);
-});
+}));

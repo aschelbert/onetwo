@@ -20,7 +20,7 @@ type Handler = (req: Request) => Promise<Response>;
 const handlers: Handler[] = [];
 
 let world: {
-  users: Record<string, { id: string; email?: string }>;
+  users: Record<string, { id: string; email?: string; factors?: { status: string }[] }>;
   memberships: Array<{ user_id: string; tenant_id: string; role: string; is_account_owner?: boolean; status?: string }>;
 };
 let calls: Array<{ url: URL; method: string }>;
@@ -35,7 +35,7 @@ const fakeFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => 
   const one = (headers.get('Accept') || '').includes('vnd.pgrst.object');
 
   if (url.origin === SB && url.pathname === '/auth/v1/user') {
-    const user = world.users[(headers.get('Authorization') || '').replace(/^Bearer /, '')];
+    const user = world.users[(headers.get('Authorization') || '').replace(/^Bearer /, '').split('.').pop() || ''];
     return user ? json(user) : json({ msg: 'invalid token' }, 401);
   }
   if (url.origin === SB && url.pathname === '/rest/v1/tenant_users') {
@@ -66,10 +66,14 @@ const buildingsTouched = () => [...new Set(calls
 const writes = () => calls.filter(c => c.method !== 'GET');
 const sentOutside = () => calls.filter(c => c.url.origin !== SB);
 
+/** A token shaped like a real one: signed in with a password and, just now, an authenticator code. */
+const signedInWithCode = (name: string): string =>
+  `h.${btoa(JSON.stringify({ aal: 'aal2', amr: [{ method: 'totp', timestamp: Math.floor(Date.now() / 1000) }] })).replace(/=+$/, '')}.${name}`;
+
 const post = (handler: Handler, body: unknown, token: string) =>
   handler(new Request('https://sb.test/functions/v1/fn', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${signedInWithCode(token)}` },
     body: JSON.stringify(body),
   }));
 
@@ -88,7 +92,7 @@ afterAll(() => vi.unstubAllGlobals());
 beforeEach(() => {
   calls = [];
   world = {
-    users: { 'pat-token': { id: 'u-pat', email: 'pat@example.com' }, 'sam-token': { id: 'u-sam', email: 'sam@example.com' } },
+    users: { 'pat-token': { id: 'u-pat', email: 'pat@example.com', factors: [{ status: 'verified' }] }, 'sam-token': { id: 'u-sam', email: 'sam@example.com', factors: [{ status: 'verified' }] } },
     memberships: [
       // Pat sits on Oak's board and merely lives at Maple. Maple comes back first.
       { user_id: 'u-pat', tenant_id: MAPLE, role: 'resident' },

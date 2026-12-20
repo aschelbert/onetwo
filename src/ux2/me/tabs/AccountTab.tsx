@@ -12,6 +12,7 @@ import { passwordError } from '@/lib/passwordPolicy';
 import PasswordRules from '@/features/auth/PasswordRules';
 import { MfaSetup } from '@/features/auth/MfaScreens';
 import { mfaRequiredForRole, mfaStatus, removeAuthenticator } from '@/lib/mfa';
+import { recordSensitive } from '@/lib/auditTrail';
 import { SEATS } from '@/features/setup/invites';
 import { Button, Card, Chip, Inner, SectionLabel, Cell, Why, Field, INPUT } from '../../components';
 import StewardshipCard from '../../home/StewardshipCard';
@@ -233,6 +234,7 @@ export function TwoStepRow({ live, required }: { live: boolean; required: boolea
     const problem = await removeAuthenticator(factorId);
     setBusy(false);
     if (problem) { setError(/aal2/i.test(problem) ? 'Sign out and back in with your code, then turn it off.' : problem); return; }
+    recordSensitive('security.two_step_off', 'Two-step sign-in', 'Turned off their own two-step sign-in');
     load();
   };
   const on = !!factorId;
@@ -247,7 +249,7 @@ export function TwoStepRow({ live, required }: { live: boolean; required: boolea
         {on && !required && <Button size="sm" variant="ghost" disabled={busy} onClick={() => void turnOff()}>{busy ? 'Turning off…' : 'Turn off'}</Button>}
       </div>
       {error && <p role="alert" className="m-0 text-xs text-ux2-red-ink">{error}</p>}
-      {setup && <MfaSetup required={false} onDone={() => { setSetup(false); load(); }} onCancel={() => setSetup(false)} cancelLabel="Not now" />}
+      {setup && <MfaSetup required={false} onDone={() => { setSetup(false); load(); recordSensitive('security.two_step_on', 'Two-step sign-in', 'Set up an authenticator app'); }} onCancel={() => setSetup(false)} cancelLabel="Not now" />}
     </Inner>
   );
 }

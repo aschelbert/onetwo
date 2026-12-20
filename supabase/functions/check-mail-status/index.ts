@@ -9,10 +9,11 @@
 import { PROVIDER_INFO, isProvider, jobStatus, vendorError } from "../_shared/mailProvider.ts";
 import { canManageMail, getMailRecord, saveMailRecord, validRecordId } from "../_shared/mailRecords.ts";
 import { authUser, cors, jsonResponse, callerMembership, mailAccountKey, restGetOne } from "../_shared/supabaseRest.ts";
+import { guardOrigin } from "../_shared/origin.ts";
 
 const KNOWN = new Set(["awaiting-payment", "submitted", "processing", "mailed", "in-transit", "delivered", "returned", "failed"]);
 
-Deno.serve(async (req) => {
+Deno.serve(guardOrigin(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
 
   try {
@@ -82,4 +83,4 @@ Deno.serve(async (req) => {
     console.error("check-mail-status error:", err);
     return jsonResponse({ error: "Internal server error", detail: String(err) }, 500);
   }
-});
+}));

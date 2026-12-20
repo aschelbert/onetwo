@@ -47,6 +47,20 @@ export function MfaChallenge({ factorId, onDone, onSignOut }: { factorId: string
   );
 }
 
+/** Before a high-risk action (a refund, a payout change), for someone already signed in. */
+export function MfaConfirm({ factorId, onDone, onCancel }: { factorId: string; onDone: () => void; onCancel: () => void }) {
+  return (
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-ink-900/50 p-4">
+      <div className={BOX} role="dialog" aria-modal="true" aria-labelledby="mfa-confirm-title">
+        <h1 id="mfa-confirm-title" className="font-display text-xl font-bold text-ink-900">Confirm it's you</h1>
+        <p className="mt-1 mb-4 text-sm text-ink-600">This moves money or changes where it goes. Enter the code your authenticator app shows for ONE two.</p>
+        <CodeForm label="Confirm" busyLabel="Checking…" onSubmit={async (code) => { const problem = await verifyCode(factorId, code); if (!problem) onDone(); return problem; }} />
+        <div className="mt-4"><button type="button" className={LINK} onClick={onCancel}>Cancel</button></div>
+      </div>
+    </div>
+  );
+}
+
 /** Setting an authenticator up: scan, then prove it works. */
 export function MfaSetup({ required, onDone, onCancel, cancelLabel }: { required: boolean; onDone: () => void; onCancel: () => void; cancelLabel: string }) {
   const [enrollment, setEnrollment] = useState<Enrollment | null>(null);
