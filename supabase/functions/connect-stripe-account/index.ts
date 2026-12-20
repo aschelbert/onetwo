@@ -5,7 +5,7 @@
 // lives in _shared/stripeAccount.ts, shared with stripe-webhook and the daily stripe-account-status job.
 
 import { STRIPE_SETTINGS_SELECT, accountState, confirmIfVerified, saveConnectedAccount } from "../_shared/stripeAccount.ts";
-import { callerMembership } from "../_shared/supabaseRest.ts";
+import { callerMembership, secondStepOwed, secondStepResponse } from "../_shared/supabaseRest.ts";
 
 const SB_URL = Deno.env.get("SUPABASE_URL") || "";
 const SB_ANON = Deno.env.get("SUPABASE_ANON_KEY") || "";
@@ -57,6 +57,7 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: "Unauthorized" }, 401);
     }
     const user = await userRes.json();
+    if (secondStepOwed(user, req)) return secondStepResponse();
 
     // Authz: any member of the building may pay (checkout, autopay, billing portal);
     // only a board member may create or inspect the building's Stripe account.

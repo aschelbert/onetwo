@@ -2,6 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { useAuthStore } from '@/store/useAuthStore';
 import { supabase, isBackendEnabled } from '@/lib/supabase';
+import MfaGate from '@/features/auth/MfaGate';
+import { needsMfaCode } from '@/lib/mfa';
 import type { Role } from '@/types/auth';
 import ErrorBoundary from '@/components/ErrorBoundary';
 import Ux2Shell from '@/ux2/shell/Ux2Shell';
@@ -78,6 +80,9 @@ function AuthListener() {
         // A signup signs the account in to run its checkout; that is not a login
         if (isSignupInProgress()) return;
         try {
+          // Password given, authenticator code still owed: the database
+          // answers nothing yet, and MfaGate is asking for the code.
+          if (await needsMfaCode()) return;
           // Check if platform admin first
           const { data: admin } = await sb
             .from('platform_admins')
@@ -232,6 +237,7 @@ export default function App() {
     <HydrationGate>
     <BrowserRouter>
       <AuthListener />
+      <MfaGate>
       <Routes>
         {/* Public */}
         {/* Landing page is served by static index.html via Vite middleware */}
@@ -281,6 +287,7 @@ export default function App() {
         {/* Catch-all */}
         <Route path="*" element={<CatchAll />} />
       </Routes>
+      </MfaGate>
       {/* AI Advisor hidden — revisiting how it fits with workflow context widget */}
       {/* <AIAdvisorWrapper /> */}
     </BrowserRouter>

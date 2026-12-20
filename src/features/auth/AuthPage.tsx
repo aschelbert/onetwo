@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useAuthStore } from '@/store/useAuthStore';
 import { supabase, isBackendEnabled, setActiveTenantId, forgetLocalSession } from '@/lib/supabase';
+import { needsMfaCode } from '@/lib/mfa';
 import type { Role } from '@/types/auth';
 import { TIERS, ADDONS, DEFAULT_TRIAL_DAYS, getAddOnPrice } from '@/lib/tiers';
 import type { SubscriptionTier, BillingInterval, AddOnId } from '@/lib/tiers';
@@ -724,6 +725,13 @@ export default function AuthPage() {
         }
 
         if (data.user) {
+          // Someone with an authenticator owes its code before the database
+          // will say who they are. MfaGate asks for it, then signs them in.
+          if (await needsMfaCode()) {
+            setLoginLoading(false);
+            return;
+          }
+
           // Check if user is a platform admin
           const { data: admin } = await supabase!
             .from('platform_admins')

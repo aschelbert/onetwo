@@ -17,11 +17,47 @@ export function jsonResponse(data: unknown, status = 200): Response {
 
 const serviceHeaders = { "apikey": SB_SERVICE_KEY, "Authorization": `Bearer ${SB_SERVICE_KEY}` };
 
-/** The signed-in user behind the request's bearer token, or null. */
+/** One claim from the bearer token. Only read after the auth server has accepted the token. */
+function bearerClaim(authHeader: string, claim: string): unknown {
+  try {
+    const part = authHeader.replace(/^Bearer\s+/i, "").split(".")[1] || "";
+    const b64 = part.replace(/-/g, "+").replace(/_/g, "/");
+    return JSON.parse(atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4)))[claim];
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * True when the caller has an authenticator app set up and this session has
+ * only given the password. The database refuses such a session (see the
+ * mfa_enforcement migration); a function works with the service role, so it
+ * has to refuse for itself. `user` is what /auth/v1/user answered for the
+ * same bearer token.
+ */
+// deno-lint-ignore no-explicit-any
+export function secondStepOwed(user: any, req: Request): boolean {
+  const factors = Array.isArray(user?.factors) ? user.factors : [];
+  // deno-lint-ignore no-explicit-any
+  if (!factors.some((f: any) => f?.status === "verified")) return false;
+  return bearerClaim(req.headers.get("Authorization") || "", "aal") !== "aal2";
+}
+
+/** What a function answers when secondStepOwed. */
+export function secondStepResponse(): Response {
+  return jsonResponse({ error: "Enter the code from your authenticator app to continue", code: "mfa_required" }, 401);
+}
+
+/**
+ * The signed-in user behind the request's bearer token, or null. Someone who
+ * still owes their authenticator code is not signed in yet.
+ */
 export async function authUser(req: Request): Promise<{ id: string; email?: string } | null> {
   const auth = req.headers.get("Authorization") || "";
   const res = await fetch(`${SB_URL}/auth/v1/user`, { headers: { "Authorization": auth, "apikey": SB_ANON } });
-  return res.ok ? await res.json() : null;
+  if (!res.ok) return null;
+  const user = await res.json();
+  return secondStepOwed(user, req) ? null : user;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

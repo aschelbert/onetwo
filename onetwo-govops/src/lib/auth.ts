@@ -1,6 +1,7 @@
 import { createServerSupabase } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/supabase/admin'
 import { NextResponse } from 'next/server'
+import { hasSecondStep } from '@/lib/mfa'
 import type { Database } from '@/types/database'
 
 type AuditAction = Database['public']['Enums']['audit_action']
@@ -23,6 +24,11 @@ export async function withAdminAuth(
 
   if (profile?.platform_role !== 'platform_admin') {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+  }
+
+  // A password or magic link alone does not open the console.
+  if (!(await hasSecondStep(supabase))) {
+    return NextResponse.json({ error: 'Enter the code from your authenticator app to continue', code: 'mfa_required' }, { status: 403 })
   }
 
   return handler(supabaseAdmin, user.id, profile.email)
