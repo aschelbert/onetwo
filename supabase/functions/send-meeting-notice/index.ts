@@ -2,7 +2,7 @@
 // Sends a meeting notice email to all building members
 // Called from BoardRoomPage when scheduling or notifying about meetings
 import { EMAIL_NOT_CONFIGURED, emailConfigured, sendEmail } from "../_shared/email.ts";
-import { callerMembership } from "../_shared/supabaseRest.ts";
+import { callerMembership, secondStepOwed, secondStepResponse } from "../_shared/supabaseRest.ts";
 
 const SB_URL = Deno.env.get("SUPABASE_URL") || "";
 const SB_ANON = Deno.env.get("SUPABASE_ANON_KEY") || "";
@@ -31,6 +31,7 @@ Deno.serve(async (req) => {
       });
     }
     const user = await userRes.json();
+    if (secondStepOwed(user, req)) return secondStepResponse();
 
     // Get tenant
     const body = await req.json().catch(() => ({}));
