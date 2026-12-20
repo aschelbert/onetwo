@@ -6,6 +6,8 @@
 // tables; PartyView is the one shape an owner ever receives, and it comes
 // from the database function mediation_party_view, never from a table.
 
+import type { DisputeStatus, DisputeStep } from './disputes';
+
 export interface MediationIssue {
   id: string;
   disputeId: string;
@@ -21,7 +23,7 @@ export interface Ranking {
   rank: number;
 }
 
-/** One of the two owners. Mirrors the dispute_parties row. */
+/** One of the two owners: the part of a dispute_parties row a mediation uses. Position, interests and summary stay empty. */
 export interface MediationParty {
   id: string;
   tenantUserId: string | null;
@@ -131,8 +133,8 @@ export interface PartyView {
   dispute: {
     id: string;
     title: string;
-    step: string;
-    status: string;
+    step: DisputeStep;
+    status: DisputeStatus;
     submitBy: string | null;
     decideBy: string | null;
     checkinOn: string | null;
