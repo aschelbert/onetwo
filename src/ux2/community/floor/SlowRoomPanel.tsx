@@ -13,6 +13,7 @@ import { chairLines, quietWordLine, safetyGuidance } from './chairLine';
 import { clockLeft, spokenLeft, useCoachPlays, useNow } from './hooks';
 import { canGoToVote, currentSpeaker, nextSpeaker, secondsLeft } from './queue';
 import { CONCERN_CHIPS, flagWords, restate } from './restate';
+import ParkForm from './ParkForm';
 import RecessView, { type ResumeChoice } from './RecessView';
 import RoomScreen from './RoomScreen';
 import SpeakingQueue from './SpeakingQueue';
@@ -23,7 +24,7 @@ const TEXT_BUTTON = 'min-h-[44px] text-left text-[13px] font-semibold text-ux2-t
 const ACTION = '!h-auto min-h-[56px] flex-col !items-start !justify-center !gap-0.5 !rounded-[14px] !px-3.5 py-2.5 text-left';
 const RECESS_LENGTHS = ['5', '10', '15'].map(m => ({ id: m, label: `${m} minutes` }));
 
-type Mode = 'main' | 'recess' | 'straw' | 'stop' | 'safety';
+type Mode = 'main' | 'recess' | 'straw' | 'stop' | 'safety' | 'park';
 
 export default function SlowRoomPanel({ ctx, item, itemNumber, floor }: { ctx: MeetingCtx; item: AgendaItem; itemNumber: number; floor: ItemFloor }) {
   const plays = useCoachPlays();
@@ -70,7 +71,7 @@ export default function SlowRoomPanel({ ctx, item, itemNumber, floor }: { ctx: M
   }));
   const resume = (choice: ResumeChoice | null) => {
     patch({ recessUntil: undefined });
-    setMode(choice === 'straw_poll' ? 'straw' : 'main');
+    setMode(choice === 'straw_poll' ? 'straw' : choice === 'park' ? 'park' : 'main');
   };
   const end = (exit: 'vote' | 'resumed') => {
     saveQuestion();
@@ -96,7 +97,9 @@ export default function SlowRoomPanel({ ctx, item, itemNumber, floor }: { ctx: M
         </Inner>
       )}
 
-      {mode === 'safety' ? (
+      {mode === 'park' ? (
+        <ParkForm ctx={ctx} item={item} floor={floor} onBack={() => setMode('main')} />
+      ) : mode === 'safety' ? (
         <Card tone="outline" aria-label="Someone is being threatened" className="gap-2.5">
           <div className="font-display text-xl font-semibold text-ux2-ink">Recess the meeting now.</div>
           <p className="m-0 text-sm leading-relaxed text-ux2-ink">{safetyGuidance(plays)}</p>
@@ -152,7 +155,7 @@ export default function SlowRoomPanel({ ctx, item, itemNumber, floor }: { ctx: M
           <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
             <Button variant="ghost" className={ACTION} onClick={() => setMode('recess')}><span>Call a recess</span><span className="text-xs font-normal text-ux2-muted">5 minutes, timer on screen</span></Button>
             <Button variant="ghost" className={ACTION} onClick={() => setMode('straw')}><span>Straw poll</span><span className="text-xs font-normal text-ux2-muted">Not binding, shows the room</span></Button>
-            <Button variant="ghost" className={ACTION} disabled title="Arrives with the next release"><span>Park it</span><span className="text-xs font-normal text-ux2-muted">Two people bring back options</span></Button>
+            <Button variant="ghost" className={ACTION} onClick={() => { saveQuestion(); setMode('park'); }}><span>Park it</span><span className="text-xs font-normal text-ux2-muted">Two people bring back options</span></Button>
             <Button variant="primary" className={ACTION} disabled={!gate.ok} onClick={() => end('vote')}><span>Go to the vote</span><span className="text-xs font-normal text-white/80">When the queue is empty</span></Button>
           </div>
           {!gate.ok && <p className="m-0 text-[13px] text-ux2-muted">Go to the vote opens when this is done: {gate.reason}</p>}
@@ -165,7 +168,7 @@ export default function SlowRoomPanel({ ctx, item, itemNumber, floor }: { ctx: M
         </>
       )}
 
-      {inRecess && mode !== 'safety' && (
+      {inRecess && mode !== 'safety' && mode !== 'park' && (
         <div className="flex flex-col items-start">
           <button type="button" className={TEXT_BUTTON} disabled={flagged.length > 0 || !text.trim()} onClick={() => setRoom(true)}>Show the room the question and the timer</button>
           <button type="button" className="min-h-[44px] text-left text-[13px] font-semibold text-ux2-red-ink hover:underline" onClick={() => setMode('safety')}>Someone is being threatened</button>

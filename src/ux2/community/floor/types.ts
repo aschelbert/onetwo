@@ -22,10 +22,31 @@ export interface ItemFloor {
   queue: FloorSpeaker[];
   recessUntil?: string; recessMinutes?: number;
   strawPoll?: StrawPoll;
-  /** 'parked' is set by the park-it work that follows this. */
   exit?: 'vote' | 'parked' | 'resumed';
   endedAt?: string;
+  /** Set when the item was tabled: what comes back, who brings it, and by when. */
+  parked?: Parked;
+  /** The chair's follow-up after the meeting. */
+  followUp?: FollowUp;
 }
+
+/** One of the two people who bring a parked item back. */
+export interface ParkPerson { name: string; kind: 'board' | 'owner'; unit?: string }
+
+export interface Parked {
+  /** What should come back. */
+  asks: string[];
+  people: ParkPerson[];
+  /** ISO date the item returns. */
+  dueDate: string;
+  /** The meeting it returns to, when one is scheduled. */
+  toMeetingId?: string;
+  /** The action that tracks it. */
+  actionId?: string;
+  shareAttachments: boolean;
+}
+
+export interface FollowUp { noteDraftId?: string; noteTo?: string; dismissedAt?: string; tookOutside?: 'action' | 'none' }
 
 export const DEFAULT_SPEAKER_SECONDS = 120;
 

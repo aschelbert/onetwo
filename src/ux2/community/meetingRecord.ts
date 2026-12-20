@@ -13,7 +13,7 @@
 import type { Meeting } from '@/store/useMeetingsStore';
 import type { Unit } from '@/types/financial';
 import type { ItemFloor } from './floor/types';
-import { floorLine } from './floor/floorMinutes';
+import { floorAddition } from './floor/floorMinutes';
 
 export type ItemKind = 'procedure' | 'update' | 'discussion' | 'decision' | 'election';
 export type Audience = 'all' | 'board';
@@ -342,7 +342,7 @@ export function composeMinutes(items: AgendaItem[], header: string, floorByItem?
   const body = items.map((it, i) => {
     const vote = it.vote?.result ? `\nVote: ${resultLine(it.vote)}.` : '';
     const fl = floorByItem?.[it.id];
-    const floor = fl?.endedAt ? floorLine(fl) : '';
+    const floor = fl?.endedAt ? floorAddition(it, fl) : '';
     return `${i + 1}. ${it.title}\n${it.minutes.trim() || '—'}${floor ? `\n${floor}` : ''}${vote}`;
   }).join('\n\n');
   return `${header}\n\n${body}`.trim();
