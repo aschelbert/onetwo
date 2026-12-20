@@ -105,6 +105,8 @@ These live outside the repo. The checks above depend on them.
    Actions. A Supabase access token (supabase.com → Account → Access Tokens)
    that can read and write both projects: it applies migrations and deploys
    edge functions. Without it nothing is deployed and releases are refused.
+   **GitHub secret `SUPABASE_W_TOKEN`**, in the same place: a token that may
+   write edge functions. The function deploy step uses it when it is set.
 5. **GitHub rulesets** (Settings → Rules → Rulesets):
    - `main`: require a pull request; require status checks `build` and
      `staging-database`; block force pushes and deletion.
