@@ -77,6 +77,12 @@ verify_jwt = true
 [functions.chargebee-trial-settings]
 verify_jwt = true
 
+# Retired: answers 410 and nothing else. Its source was recovered from the
+# deployed copy (identical on staging and production) so the repo holds what
+# is running. Nothing in the app calls it.
+[functions.read-setup-document]
+verify_jwt = true
+
 # The gateway lets these through without a sign-in. Each is either reached by
 # someone signed out (a calendar app, the reset-password page, a scheduler) or
 # checks the caller itself.

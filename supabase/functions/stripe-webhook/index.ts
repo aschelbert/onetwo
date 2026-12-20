@@ -6,6 +6,7 @@
 // the moment Stripe says so, through the same code as the board's Check now and the daily job.
 
 import { STRIPE_SETTINGS_SELECT, confirmIfVerified } from "../_shared/stripeAccount.ts";
+import { guardOrigin } from "../_shared/origin.ts";
 
 const SB_URL = Deno.env.get("SUPABASE_URL") || "";
 const SB_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
@@ -122,7 +123,7 @@ async function unitMetadataOf(invoice: any, account?: string): Promise<Record<st
   return {};
 }
 
-Deno.serve(async (req) => {
+Deno.serve(guardOrigin(async (req) => {
   const signature = req.headers.get("stripe-signature");
   if (!signature) {
     return new Response("No signature", { status: 400 });
@@ -299,4 +300,4 @@ Deno.serve(async (req) => {
   return new Response(JSON.stringify({ received: true }), {
     status: 200, headers: { "Content-Type": "application/json" },
   });
-});
+}));

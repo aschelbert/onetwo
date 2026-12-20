@@ -1,3 +1,4 @@
+import { guardOrigin } from "../_shared/origin.ts";
 // supabase/functions/unsubscribe/index.ts
 // The address in the List-Unsubscribe header of product emails.
 //
@@ -17,7 +18,7 @@ const SITE_URL = (Deno.env.get("SITE_URL") || "https://app.getonetwo.com").repla
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-Deno.serve(async (req) => {
+Deno.serve(guardOrigin(async (req) => {
   const token = new URL(req.url).searchParams.get("t") || "";
 
   if (req.method === "GET") {
@@ -54,4 +55,4 @@ Deno.serve(async (req) => {
     status: 200,
     headers: { "Content-Type": "text/plain; charset=utf-8" },
   });
-});
+}));

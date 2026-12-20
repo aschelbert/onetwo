@@ -4,6 +4,7 @@
 // Zero dependencies -- raw fetch to Chargebee API + Supabase REST/Auth.
 
 import { secondStepOwed, secondStepResponse } from "../_shared/supabaseRest.ts";
+import { guardOrigin } from "../_shared/origin.ts";
 
 const SB_URL = Deno.env.get("SUPABASE_URL") || "";
 const SB_ANON = Deno.env.get("SUPABASE_ANON_KEY") || "";
@@ -151,7 +152,7 @@ function jsonResponse(data: unknown, status = 200) {
   });
 }
 
-Deno.serve(async (req) => {
+Deno.serve(guardOrigin(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: cors });
   }
@@ -533,4 +534,4 @@ Deno.serve(async (req) => {
     console.error("chargebee-checkout error:", err);
     return jsonResponse({ error: String(err) }, 500);
   }
-});
+}));

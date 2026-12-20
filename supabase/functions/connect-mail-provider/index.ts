@@ -9,11 +9,12 @@
 // vendor's Funds page shows (set-balance); send-mail notes when a letter was
 // refused for lack of funds.
 // Credentials live in mail_provider_accounts, which only the service role can
-// read; the app sees the provider, a masked credential and a connected flag.
+// read, with the API key itself encrypted in Vault; the app sees the provider, a masked credential and a connected flag.
 
 import { PROVIDER_INFO, PROVIDERS, isProvider, maskCredential, providerIsOpen, verifyCredentials, type MailProviderId } from "../_shared/mailProvider.ts";
 import { SELF, SELF_LABEL, isSelfPosted } from "../_shared/printPack.ts";
-import { authUser, cors, jsonResponse, callerMembership, restGetOne, restWrite } from "../_shared/supabaseRest.ts";
+import { authUser, cors, jsonResponse, callerMembership, mailAccountKey, recordAudit, restGetOne, restWrite } from "../_shared/supabaseRest.ts";
+import { guardOrigin } from "../_shared/origin.ts";
 
 type Row = { provider: MailProviderId | "self"; poster_name: string | null; poster_email: string | null; api_id: string | null; api_key: string; status: string; connected_at: string; last_verified_at: string | null; last_error: string | null; funds_low_at: string | null; balance_cents: number | null; balance_recorded_at: string | null };
 
@@ -44,9 +45,14 @@ function statusPayload(row: Row | null) {
 }
 
 const SELECT = "poster_name,poster_email,provider,api_id,api_key,status,connected_at,last_verified_at,last_error,funds_low_at,balance_cents,balance_recorded_at";
-const account = (tenantId: string): Promise<Row | null> => restGetOne("mail_provider_accounts", { "tenant_id": `eq.${tenantId}`, "select": SELECT });
+// api_key is empty in the table; the key itself is kept encrypted and read separately.
+async function account(tenantId: string): Promise<Row | null> {
+  const row: Row | null = await restGetOne("mail_provider_accounts", { "tenant_id": `eq.${tenantId}`, "select": SELECT });
+  if (row && !isSelfPosted(row.provider)) row.api_key = await mailAccountKey(tenantId);
+  return row;
+}
 
-Deno.serve(async (req) => {
+Deno.serve(guardOrigin(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
 
   try {
@@ -79,6 +85,7 @@ Deno.serve(async (req) => {
           funds_low_at: null, balance_cents: null, balance_recorded_at: null,
         }, "resolution=merge-duplicates,return=minimal");
         if (!ok) return jsonResponse({ error: "Could not save the choice to print and post" }, 500);
+        await recordAudit(tenantId, user, tu.role, "mail.vendor_changed", "Mail account", "Chose to print and post");
         return jsonResponse({ ...statusPayload(await account(tenantId)), verified: true, note: null });
       }
       if (!isProvider(provider)) return jsonResponse({ error: "Choose print and post, DocuPost or LetterStream" }, 400);
@@ -124,6 +131,7 @@ Deno.serve(async (req) => {
       };
       const ok = await restWrite("POST", "mail_provider_accounts?on_conflict=tenant_id", row, "resolution=merge-duplicates,return=minimal");
       if (!ok) return jsonResponse({ error: `Could not save the ${info.label} credentials` }, 500);
+      await recordAudit(tenantId, user, tu.role, "mail.vendor_changed", "Mail account", `Connected ${info.label}`);
 
       const note = verified ? null : check.ok === "pending" ? `Saved. ${check.reason}` : `Saved, but not yet verified: ${check.reason}`;
       return jsonResponse({ ...statusPayload(await account(tenantId)), verified, note });
@@ -160,6 +168,7 @@ Deno.serve(async (req) => {
     if (action === "disconnect") {
       const ok = await restWrite("DELETE", `mail_provider_accounts?tenant_id=eq.${tenantId}`);
       if (!ok) return jsonResponse({ error: "Could not remove the mail account" }, 500);
+      await recordAudit(tenantId, user, tu.role, "mail.vendor_changed", "Mail account", "Disconnected the mail account");
       return jsonResponse(statusPayload(null));
     }
 
@@ -168,4 +177,4 @@ Deno.serve(async (req) => {
     console.error("connect-mail-provider error:", err);
     return jsonResponse({ error: "Internal server error", detail: String(err) }, 500);
   }
-});
+}));

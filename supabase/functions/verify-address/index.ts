@@ -1,3 +1,4 @@
+import { guardOrigin } from "../_shared/origin.ts";
 // supabase/functions/verify-address/index.ts
 // Verifies a DC address against the MAR/OTR and checks for condo use codes.
 // Anonymous-callable. Rate limited via address_lookups table (30/IP/hour).
@@ -184,7 +185,7 @@ async function checkCondoLots(ssl: string): Promise<number> {
   }
 }
 
-Deno.serve(async (req) => {
+Deno.serve(guardOrigin(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: cors });
   }
@@ -279,4 +280,4 @@ Deno.serve(async (req) => {
     console.error("verify-address error:", err);
     return jsonResponse({ error: String(err) }, 500);
   }
-});
+}));

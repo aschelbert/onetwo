@@ -13,6 +13,7 @@
 // by hand.
 
 import { STRIPE_SETTINGS_SELECT, confirmIfVerified, type StripeSettings } from "../_shared/stripeAccount.ts";
+import { guardOrigin } from "../_shared/origin.ts";
 
 const SB_URL = Deno.env.get("SUPABASE_URL") || "";
 const SB_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
@@ -46,7 +47,7 @@ async function authorized(req: Request): Promise<boolean> {
   return !!expected && given === expected;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(guardOrigin(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (!(await authorized(req))) return json({ error: "Unauthorized" }, 401);
 
@@ -78,4 +79,4 @@ Deno.serve(async (req) => {
   }
   console.log(`Stripe status sweep: ${pending.length} pending, ${verified} newly verified`);
   return json({ checked: pending.length, verified, results });
-});
+}));

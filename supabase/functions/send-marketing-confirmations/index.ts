@@ -15,6 +15,7 @@
 // agreed. Nothing more is sent to the address unless they confirm.
 
 import { emailConfigured, isTemporary, sendEmail } from "../_shared/email.ts";
+import { guardOrigin } from "../_shared/origin.ts";
 
 const SB_URL = Deno.env.get("SUPABASE_URL") || "";
 const SB_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
@@ -86,7 +87,7 @@ async function send(email: string, token: string): Promise<"sent" | "retry" | "r
   return isTemporary(res) ? "retry" : "rejected";
 }
 
-Deno.serve(async (req) => {
+Deno.serve(guardOrigin(async (req) => {
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
   if (!(await authorized(req))) return json({ error: "Unauthorized" }, 401);
   if (!emailConfigured()) return json({ error: "Email is not configured" }, 500);
@@ -112,4 +113,4 @@ Deno.serve(async (req) => {
     try { await rpc("release_marketing_confirmation", { p_token: c.token }); } catch (err) { console.error(err); }
   }
   return json({ claimed: batch.length, sent, retry, rejected });
-});
+}));

@@ -21,6 +21,7 @@ import { fiscalYearStart } from '@/lib/ledger';
 import { balanceSheet } from '@/lib/statements';
 import { useIssuesStore } from '@/store/useIssuesStore';
 import { markMonthClosePacketSent, monthCloseCase, monthCloseDue, monthClosePeriod } from '../../boardroom/monthClose';
+import { recordSensitive } from '@/lib/auditTrail';
 
 const SENT_KEY = 'onetwo-ux2-packets-sent';
 const readSent = (): Record<string, string> => { try { return JSON.parse(localStorage.getItem(SENT_KEY) || '{}'); } catch { return {}; } };
@@ -211,7 +212,7 @@ export default function StatementsTab({ snap }: { snap: FundsSnapshot }) {
             <KV label="Cannot">pay, approve, or edit</KV>
             <KV label="Reviews">1120-H, {localForm}, year end</KV>
           </Inner>
-          <div className="flex flex-wrap gap-2"><Button size="sm" onClick={() => navigate('/admin/users')}>Manage access</Button><Button size="sm" variant="ghost" onClick={() => download(`${building.name.replace(/\s+/g, '-')}-ledger-${snap.today}.csv`, ['date,id,memo,debit,credit,amount,source', ...ledger.map(e => [e.date, e.id, e.memo, `${e.debitAcct} ${getAcctName(e.debitAcct)}`, `${e.creditAcct} ${getAcctName(e.creditAcct)}`, e.amount, e.source].map(v => `"${String(v).replace(/"/g, '""')}"`).join(','))].join('\n'), 'text/csv')}>Export the ledger</Button></div>
+          <div className="flex flex-wrap gap-2"><Button size="sm" onClick={() => navigate('/admin/users')}>Manage access</Button><Button size="sm" variant="ghost" onClick={() => { recordSensitive('data.exported', 'Ledger', `${ledger.length} ledger entries`); download(`${building.name.replace(/\s+/g, '-')}-ledger-${snap.today}.csv`, ['date,id,memo,debit,credit,amount,source', ...ledger.map(e => [e.date, e.id, e.memo, `${e.debitAcct} ${getAcctName(e.debitAcct)}`, `${e.creditAcct} ${getAcctName(e.creditAcct)}`, e.amount, e.source].map(v => `"${String(v).replace(/"/g, '""')}"`).join(','))].join('\n'), 'text/csv'); }}>Export the ledger</Button></div>
           <Why>Counsel has no Funds access; they see collections actions in the Board Room only.</Why>
         </Card>
       </div>

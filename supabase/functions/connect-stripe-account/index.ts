@@ -5,7 +5,8 @@
 // lives in _shared/stripeAccount.ts, shared with stripe-webhook and the daily stripe-account-status job.
 
 import { STRIPE_SETTINGS_SELECT, accountState, confirmIfVerified, saveConnectedAccount } from "../_shared/stripeAccount.ts";
-import { callerMembership, secondStepOwed, secondStepResponse } from "../_shared/supabaseRest.ts";
+import { authenticatorMissing, callerMembership, recentCodeOwed, recentCodeResponse, recordAudit, secondStepOwed, secondStepResponse } from "../_shared/supabaseRest.ts";
+import { guardOrigin } from "../_shared/origin.ts";
 
 const SB_URL = Deno.env.get("SUPABASE_URL") || "";
 const SB_ANON = Deno.env.get("SUPABASE_ANON_KEY") || "";
@@ -42,7 +43,7 @@ function jsonResponse(data: unknown, status = 200) {
   });
 }
 
-Deno.serve(async (req) => {
+Deno.serve(guardOrigin(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: cors });
   }
@@ -76,6 +77,10 @@ Deno.serve(async (req) => {
 
     // ═══ ACTION: create ═══
     if (action === "create") {
+      // Where the building's money is paid out: the authenticator code must be fresh.
+      if (authenticatorMissing(user)) return jsonResponse({ error: "Set up two-step sign-in before changing payout details", code: "mfa_setup_required" }, 403);
+      if (recentCodeOwed(user, req)) return recentCodeResponse();
+      await recordAudit(tenantId, user, tu.role, "payouts.setup_opened", "Stripe payout account", "Opened Stripe to set up or change where the building is paid");
       // Create a Standard Stripe Connect account
       const acctParams = new URLSearchParams();
       acctParams.append("type", "standard");
@@ -350,4 +355,4 @@ Deno.serve(async (req) => {
       headers: { ...cors, "Content-Type": "application/json" },
     });
   }
-});
+}));

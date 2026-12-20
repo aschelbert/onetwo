@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { supabase, isBackendEnabled } from '@/lib/supabase';
 import { useAuthStore } from '@/store/useAuthStore';
 import { mfaStatus, mfaStep, type MfaStatus } from '@/lib/mfa';
+import { recordSensitive } from '@/lib/auditTrail';
 import { MfaChallenge, MfaSetup } from './MfaScreens';
 
 /**
@@ -58,7 +59,7 @@ export default function MfaGate({ children }: { children: React.ReactNode }) {
   return (
     <>
       {children}
-      {step === 'enroll' && <MfaSetup required onDone={refresh} onCancel={signOut} cancelLabel="Sign out" />}
+      {step === 'enroll' && <MfaSetup required onDone={() => { refresh(); recordSensitive('security.two_step_on', 'Two-step sign-in', 'Set up an authenticator app'); }} onCancel={signOut} cancelLabel="Sign out" />}
     </>
   );
 }

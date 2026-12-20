@@ -165,12 +165,12 @@
 <div class="top-bar">
   <h1>Proposals v2</h1>
   <div class="tabs">
-    <button class="tab active" onclick="show('today')">Today View</button>
-    <button class="tab" onclick="show('cases')">Cases</button>
-    <button class="tab" onclick="show('money')">Money</button>
-    <button class="tab" onclick="show('spending')">Spending Detail</button>
-    <button class="tab" onclick="show('board')">Board</button>
-    <button class="tab" onclick="show('comms')">Comms (Corrected)</button>
+    <button class="tab active" data-show="today">Today View</button>
+    <button class="tab" data-show="cases">Cases</button>
+    <button class="tab" data-show="money">Money</button>
+    <button class="tab" data-show="spending">Spending Detail</button>
+    <button class="tab" data-show="board">Board</button>
+    <button class="tab" data-show="comms">Comms (Corrected)</button>
   </div>
 </div>
 
@@ -1095,14 +1095,6 @@
 
 </div>
 
-<script>
-function show(id) {
-  document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
-  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
-  document.getElementById(id).classList.add('active');
-  event.target.classList.add('active');
-  window.scrollTo(0, 0);
-}
-</script>
+<script src="/js/ux-tabs.js"></script>
 </body>
 </html>

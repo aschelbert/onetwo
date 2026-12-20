@@ -7,6 +7,7 @@ import { useMemo, useState } from 'react';
 import { Button, Card, Cell, Chip, Inner, SearchInput, SectionLabel, Table, Td, Th, Why } from '../../components';
 import { dayLabel } from '../../home/calendar';
 import { archiveRows, type ArchiveRow, type BoardRoomSnapshot } from '../metrics';
+import { recordSensitive } from '@/lib/auditTrail';
 
 const TYPE_TONE = (t: string): 'red' | 'amber' | 'plum' | 'teal' | 'navy' | 'ghost' | 'cyan' =>
   /collection|financial|funds/i.test(t) ? 'red' : /inbox/i.test(t) ? 'amber' : /violation|enforcement/i.test(t) ? 'plum' : /insurance|risk/i.test(t) ? 'teal' : /meeting|governance/i.test(t) ? 'navy' : /letter/i.test(t) ? 'cyan' : 'ghost';
@@ -52,6 +53,7 @@ export default function ArchiveTab({ snap, onOpenCase }: { snap: BoardRoomSnapsh
 
   const exportRows = (which: ArchiveRow[], name: string) => {
     download(`${name}-${snap.today}.csv`, csvOf(which), 'text/csv');
+    recordSensitive('data.exported', 'Archive', `${which.length} records as ${name}-${snap.today}.csv`);
     which.slice(0, 50).forEach(r => download(`${r.id.replace(/[:/]/g, '-')}.html`, recordOf(r, snap), 'text/html'));
   };
 
