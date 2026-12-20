@@ -2588,7 +2588,7 @@ export const useIssuesStore = create<IssuesState>()(persist((set, get) => ({
           fetch(`${sbUrl}/functions/v1/send-status-update`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'Authorization': session ? `Bearer ${session.access_token}` : `Bearer ${sbKey}`, 'apikey': sbKey },
-            body: JSON.stringify({ recipientEmail: issue.reporterEmail, recipientName: issue.reporterName, issueTitle: issue.title, newStatus: status, boardComment: latestComment }),
+            body: JSON.stringify({ tenantId: getActiveTenantId(), recipientEmail: issue.reporterEmail, recipientName: issue.reporterName, issueTitle: issue.title, newStatus: status, boardComment: latestComment }),
           }).catch(err => console.error('Status email error:', err));
         });
       }

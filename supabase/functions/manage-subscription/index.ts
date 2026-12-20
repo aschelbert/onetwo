@@ -3,6 +3,8 @@
 // Actions: change-plan, set-on-call, set-pm-seat, buy-setup, set-interval, cancel, reactivate
 // Zero dependencies -- raw fetch to Chargebee API + Supabase REST/Auth.
 
+import { callerMembership } from "../_shared/supabaseRest.ts";
+
 const SB_URL = Deno.env.get("SUPABASE_URL") || "";
 const SB_ANON = Deno.env.get("SUPABASE_ANON_KEY") || "";
 const SB_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
@@ -141,12 +143,9 @@ Deno.serve(async (req) => {
     const user = await userRes.json();
 
     // ── Authz: confirm caller is board_member and get tenant_id ──
-    const tu = await sbQuery("GET", "tenant_users", {
-      user_id: `eq.${user.id}`,
-      role: "eq.board_member",
-      select: "tenant_id",
-    });
-    if (!tu?.tenant_id) {
+    const body = await req.json().catch(() => ({}));
+    const tu = await callerMembership(user.id, body.tenantId);
+    if (tu?.role !== "board_member") {
       return jsonResponse(
         { error: "Only board members can manage subscriptions" },
         403,
@@ -172,7 +171,6 @@ Deno.serve(async (req) => {
     const currentOnCall: boolean = sub.addon_on_call || false;
     const currentPmSeat: boolean = sub.pm_addon || false;
 
-    const body = await req.json();
     const action: string = body.action;
 
     // ═══════════════════════════════════════

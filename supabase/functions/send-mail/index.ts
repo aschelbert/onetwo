@@ -10,7 +10,7 @@ import { clientFields, getMailRecord, saveMailRecord, validRecordId, type MailRe
 import { renderLetterPdf } from "../_shared/letterPdf.ts";
 import { pruneOldLetters, storeLetterPdf } from "../_shared/letterStorage.ts";
 import { toStateCode } from "../_shared/usStates.ts";
-import { authUser, cors, jsonResponse, membership, restGetOne, restWrite } from "../_shared/supabaseRest.ts";
+import { authUser, cors, jsonResponse, callerMembership, restGetOne, restWrite } from "../_shared/supabaseRest.ts";
 
 export const NOT_CONNECTED = "The building's mail account isn't connected. A board member connects DocuPost or LetterStream under Settings → Mailing.";
 
@@ -32,12 +32,12 @@ Deno.serve(async (req) => {
     // ── 1. Who is asking, for which building ───────────────
     const user = await authUser(req);
     if (!user) return jsonResponse({ error: "Unauthorized" }, 401);
-    const tu = await membership(user.id);
+    const body = await req.json().catch(() => ({}));
+    const tu = await callerMembership(user.id, body.tenantId);
     if (!tu?.tenant_id || tu.role !== "board_member") return jsonResponse({ error: "Only board members can send mail" }, 403);
     const tenantId = tu.tenant_id;
 
     // ── 2. The letter ──────────────────────────────────────
-    const body = await req.json();
     const { recipientName, recipientAddress, senderName, senderAddress, templateId, subject, letterBody, includeReturnEnvelope, caseId } = body;
     let deliveryMethod = body.deliveryMethod;
 
