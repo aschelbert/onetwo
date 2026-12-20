@@ -38,6 +38,8 @@ export default function FlagDisputeForm({ snap, c, origin: preset, onClose, onOp
   const lateFeeEnabled = useFinancialStore(s => s.lateFeeEnabled);
   const saveError = useDisputesStore(s => s.saveError);
   const { roster, me } = useLeadRoster(snap.viewer);
+  // The board list arrives a moment after the page. An empty list is not "nobody is neutral" until it has.
+  const boardReady = useDisputesStore(s => s.rosterReady);
   // Between two owners the board is not a party, so it runs as a sealed mediation instead. Only where that is turned on.
   const mediationOn = useTenantContext().features?.mediation === true;
   const [between, setBetween] = useState<'board' | 'owners'>(disputeTypeForSituation(c.sitId) === 'neighbor_conflicts' ? 'owners' : 'board');
@@ -63,9 +65,9 @@ export default function FlagDisputeForm({ snap, c, origin: preset, onClose, onOp
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const label = !lead ? 'Open dispute and look for an outside mediator' : iLead ? 'Open dispute' : `Open dispute and hand it to ${theTitle(lead)}`;
+  const label = !boardReady ? 'Loading the board' : !lead ? 'Open dispute and look for an outside mediator' : iLead ? 'Open dispute' : `Open dispute and hand it to ${theTitle(lead)}`;
   const open = async () => {
-    if (!unit || busy) return;
+    if (!unit || busy || !boardReady) return;
     setBusy(true);
     const what = disputedWhat(c, invoices);
     const d = await useDisputesStore.getState().flagDispute({
@@ -131,7 +133,7 @@ export default function FlagDisputeForm({ snap, c, origin: preset, onClose, onOp
                 </select>
               </KV>
             ) : (
-              <KV label="Neutral lead"><span data-lead>{!lead ? 'Nobody on the board is neutral' : iLead ? 'You' : lead.title || lead.name}</span></KV>
+              <KV label="Neutral lead"><span data-lead>{!boardReady ? 'Loading the board' : !lead ? 'Nobody on the board is neutral' : iLead ? 'You' : lead.title || lead.name}</span></KV>
             )}
             {feeRow && <KV label={`Late fees on ${unit ? `Unit ${unit}` : 'the unit'}`}>Paused while open</KV>}
             <KV label="This action">On hold, not overdue</KV>
@@ -149,7 +151,7 @@ export default function FlagDisputeForm({ snap, c, origin: preset, onClose, onOp
         </form>
       ) : (
         <div className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center">
-          <Button onClick={() => { void open(); }} disabled={!unit || busy}>{label}</Button>
+          <Button onClick={() => { void open(); }} disabled={!unit || busy || !boardReady}>{label}</Button>
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
           <button type="button" onClick={() => setNoting(true)} className="text-sm font-semibold text-ux2-teal hover:underline md:ml-auto">Just make a note instead</button>
         </div>

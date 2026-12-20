@@ -1,3 +1,4 @@
+import { caseLabel } from '../caseLabel';
 import { useState } from 'react';
 import IssuesPage from '@/features/issues/IssuesPage';
 import DecisionTrail from '@/features/issues/components/workflow/DecisionTrail';
@@ -48,7 +49,7 @@ export default function CaseFrame({ snap, view, prefill, onBack, onOpenCase }: {
       <header className="flex flex-col gap-2">
         <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-2 text-sm text-ux2-muted">
           <button type="button" onClick={onBack} className="font-semibold text-ux2-teal hover:underline">Current Actions</button>
-          {c && <><span>/</span><span>{snap.categories.find(x => x.id === c.catId)?.label ?? c.catId}</span><span>/</span><span className="text-ux2-ink">{c.id}</span></>}
+          {c && <><span>/</span><span>{snap.categories.find(x => x.id === c.catId)?.label ?? c.catId}</span><span>/</span><span className="text-ux2-ink">{caseLabel(c.id, c.title)}</span></>}
           {!c && <><span>/</span><span className="text-ux2-ink">Take Action</span></>}
         </nav>
         {c && row && (
