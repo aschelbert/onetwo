@@ -233,7 +233,6 @@ Deno.serve(guardOrigin(async (req) => {
       params.append("line_items[0][price_data][unit_amount]", String(Math.round((amount || 0) * 100)));
       params.append("line_items[0][price_data][product_data][name]", description || "HOA Payment");
       params.append("line_items[0][quantity]", "1");
-      params.append("payment_intent_data[application_fee_amount]", String(Math.round((amount || 0) * 100 * 0.029)));
       // The webhook posts the payment to the unit's ledger from these.
       if (unitNumber) params.append("metadata[unit_number]", unitNumber);
       params.append("metadata[tenant_id]", tenantId);
@@ -274,7 +273,6 @@ Deno.serve(guardOrigin(async (req) => {
       params.append("line_items[0][price_data][product_data][name]", "Monthly HOA Fee");
       params.append("line_items[0][price_data][recurring][interval]", "month");
       params.append("line_items[0][quantity]", "1");
-      params.append("subscription_data[application_fee_percent]", "2.9");
       // On the session and on the subscription itself, so every month's invoice.paid names the unit.
       if (unitNumber) params.append("metadata[unit_number]", unitNumber);
       params.append("metadata[tenant_id]", tenantId);

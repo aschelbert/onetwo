@@ -96,9 +96,7 @@ Deno.serve(guardOrigin(async (req) => {
         "Content-Type": "application/x-www-form-urlencoded",
         "Stripe-Account": stripeAccount,
       };
-      // Add application fee (2.9% platform fee)
-      stripeParams.append("payment_intent_data[application_fee_amount]", String(Math.round(amount * 100 * 0.029)));
-      console.log("Creating Checkout on connected account:", stripeAccount);
+      // A direct charge on the association's account: Stripe's own fee comes out of that account, and ONE two takes nothing.
 
       const stripeRes = await fetch("https://api.stripe.com/v1/checkout/sessions", {
         method: "POST",

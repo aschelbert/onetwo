@@ -33,8 +33,10 @@ describe('association funds: what the edge functions may call', () => {
     expect(files.filter(f => /taskrabbit|tasker/i.test(f.path) && f.text.includes('STRIPE_SECRET_KEY')).map(f => f.path)).toEqual([]);
   });
 
-  // Part B of the handoff removes the fee ONE two took on owner payments.
-  it.todo('application_fee appears nowhere');
+  // ONE two takes no fee on an owner's payment: Stripe's own fee is the only cost, and it comes out of the association's account.
+  it('application_fee appears nowhere', () => {
+    expect(filesWith('application_fee')).toEqual([]);
+  });
 
   it('no function takes a Stripe account id from the request', () => {
     expect(filesWith(/bodyConnectId|body\.stripeConnectId/)).toEqual([]);
@@ -151,6 +153,7 @@ describe('connect-stripe-account: an owner pays on the building\'s own verified 
         const made = stripeWrites();
         expect(made).toHaveLength(1);
         expect(made[0].headers.get('Stripe-Account')).toBe(MAPLE_ACCT);
+        expect(made[0].body).not.toContain("application_fee");
       });
 
       it('answers 409 and calls nothing when the building has no account', async () => {

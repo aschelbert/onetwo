@@ -158,6 +158,7 @@ describe('send-unit-invoice: who may send', () => {
 
     const [stripe] = reached('api.stripe.com');
     expect(new URLSearchParams(stripe.body).get('metadata[tenant_id]')).toBe(TENANT);
+    expect(stripe.body).not.toContain('application_fee');
     expect(stripe.headers.get('Stripe-Account')).toBe('acct_1234567890');
 
     const patch = calls.find(c => c.method === 'PATCH')!;
