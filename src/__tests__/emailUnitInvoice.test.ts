@@ -27,7 +27,9 @@ describe('emailUnitInvoice', () => {
     expect(invoke).toHaveBeenCalledTimes(1);
     const [name, opts] = invoke.mock.calls[0];
     expect(name).toBe('send-unit-invoice');
-    expect(opts.body).toMatchObject({ invoiceId: 'db-uuid-1', tenantId: TENANT, stripeConnectId: 'acct_123', ownerEmail: 'pat@example.com', amount: 900, type: 'fee' });
+    expect(opts.body).toMatchObject({ invoiceId: 'db-uuid-1', tenantId: TENANT, ownerEmail: 'pat@example.com', amount: 900, type: 'fee' });
+    // The function picks the building's own account; the app never names one.
+    expect(opts.body).not.toHaveProperty('stripeConnectId');
   });
 
   it('does not email an invoice that failed to save', async () => {
@@ -52,6 +54,11 @@ describe('emailUnitInvoice', () => {
   it('reports an email sent without a payment link', async () => {
     invoke.mockResolvedValue({ data: { success: true, emailSent: true, paymentUrl: '' }, error: null });
     expect(await emailUnitInvoice(invoice(), unit(), null, TENANT)).toEqual({ sent: true, payLink: false });
+  });
+
+  it('says when there is no link because the building takes no payment online', async () => {
+    invoke.mockResolvedValue({ data: { success: true, emailSent: true, paymentUrl: '', onlinePayments: false }, error: null });
+    expect(await emailUnitInvoice(invoice(), unit(), null, TENANT)).toEqual({ sent: true, payLink: false, onlinePayments: false });
   });
 
   it('reports an email the provider did not accept', async () => {

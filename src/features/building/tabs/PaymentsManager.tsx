@@ -107,7 +107,6 @@ export default function PaymentsManager() {
             description: f('description'),
             type: 'fee',
             buildingName: building.name,
-            stripeConnectId: store.stripeConnectId,
             tenantId: store.tenantId,
           },
         });
@@ -261,7 +260,6 @@ export default function PaymentsManager() {
                               description: invoice.description,
                               type: invoice.type,
                               buildingName: building.name,
-                              stripeConnectId: store.stripeConnectId,
                               tenantId: store.tenantId,
                             },
                           });

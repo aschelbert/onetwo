@@ -26,15 +26,16 @@ let world: {
   users: Record<string, { id: string }>;
   memberships: Array<{ user_id: string; tenant_id: string; role: string; is_account_owner?: boolean; status?: string }>;
   stripeConnectId: string | null;
+  stripeVerified: boolean;
 };
-let calls: Array<{ url: string; method: string; body: string }>;
+let calls: Array<{ url: string; method: string; body: string; headers: Headers }>;
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
 
 const fakeFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(String(input));
   const headers = new Headers(init?.headers);
-  calls.push({ url: url.toString(), method: init?.method || 'GET', body: String(init?.body ?? '') });
+  calls.push({ url: url.toString(), method: init?.method || 'GET', body: String(init?.body ?? ''), headers });
   const eq = (k: string) => (url.searchParams.get(k) || '').replace(/^eq\./, '');
 
   if (url.origin === SB && url.pathname === '/auth/v1/user') {
@@ -48,7 +49,7 @@ const fakeFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => 
       && (!url.searchParams.has('status') || (m.status ?? 'active') === eq('status'))));
   }
   if (url.origin === SB && url.pathname === '/rest/v1/tenants') return json({ name: 'Maple Court' });
-  if (url.origin === SB && url.pathname === '/rest/v1/financial_settings') return json({ stripe_connect_id: world.stripeConnectId });
+  if (url.origin === SB && url.pathname === '/rest/v1/financial_settings') return json([{ stripe_connect_id: world.stripeConnectId, stripe_onboarding_complete: world.stripeVerified }]);
   if (url.origin === SB && url.pathname === '/rest/v1/unit_invoices') return new Response(null, { status: 204 });
   if (url.origin === SB && url.pathname === '/rest/v1/subscriptions') return json({}, 406);
   if (url.hostname === 'api.stripe.com') return json({ id: 'cs_test_1', url: 'https://checkout.stripe.test/cs_test_1' });
@@ -102,6 +103,7 @@ beforeEach(() => {
       { user_id: 'u-outsider', tenant_id: OTHER_TENANT, role: 'board_member' },
     ],
     stripeConnectId: 'acct_1234567890',
+    stripeVerified: true,
   };
 });
 
@@ -149,12 +151,6 @@ describe('send-unit-invoice: who may send', () => {
     expectNothingSent();
   });
 
-  it('refuses a Stripe account that is not the building\'s own', async () => {
-    const res = await post(sendInvoice, invoiceBody({ stripeConnectId: 'acct_someoneelse99' }), 'board-token');
-    expect(res.status).toBe(403);
-    expectNothingSent();
-  });
-
   it('sends for a board member, under the building\'s real name and account', async () => {
     const res = await post(sendInvoice, invoiceBody({ stripeConnectId: 'acct_1234567890', description: 'Fee <b>now</b>' }), 'board-token');
     expect(res.status).toBe(200);
@@ -162,6 +158,7 @@ describe('send-unit-invoice: who may send', () => {
 
     const [stripe] = reached('api.stripe.com');
     expect(new URLSearchParams(stripe.body).get('metadata[tenant_id]')).toBe(TENANT);
+    expect(stripe.headers.get('Stripe-Account')).toBe('acct_1234567890');
 
     const patch = calls.find(c => c.method === 'PATCH')!;
     expect(new URL(patch.url).searchParams.get('tenant_id')).toBe(`eq.${TENANT}`);
@@ -184,6 +181,60 @@ describe('send-unit-invoice: who may send', () => {
     expect((await post(sendInvoice, invoiceBody({ tenantId: undefined }), 'board-token')).status).toBe(200);
     world.memberships.push({ user_id: 'u-board', tenant_id: OTHER_TENANT, role: 'board_member' });
     expect((await post(sendInvoice, invoiceBody({ tenantId: undefined }), 'board-token')).status).toBe(403);
+  });
+});
+
+describe('send-unit-invoice: the pay link is only ever on the building\'s own verified Stripe account', () => {
+  const sentWithoutALink = async (res: Response) => {
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ success: true, emailSent: true, paymentUrl: '', stripeSessionId: '', stripeError: null, onlinePayments: false });
+    expect(reached('api.stripe.com')).toHaveLength(0);
+    expect(calls.filter(c => c.method === 'PATCH')).toHaveLength(0);
+    const message = JSON.parse(reached('api.brevo.com')[0].body);
+    expect(message.to[0].email).toBe('pat@example.com');
+    expect(message.htmlContent).toContain('contact your board for payment instructions');
+    expect(message.htmlContent).not.toContain('checkout.stripe');
+  };
+
+  it('with no Stripe account, makes no Stripe call and still sends the email', async () => {
+    world.stripeConnectId = null;
+    world.stripeVerified = false;
+    await sentWithoutALink(await post(sendInvoice, invoiceBody(), 'board-token'));
+  });
+
+  it('with an account Stripe has not verified, makes no Stripe call and still sends the email', async () => {
+    world.stripeVerified = false;
+    await sentWithoutALink(await post(sendInvoice, invoiceBody(), 'board-token'));
+  });
+
+  it('with an id that is not a Stripe account id, makes no Stripe call', async () => {
+    world.stripeConnectId = 'acct_x, acct_y';
+    await sentWithoutALink(await post(sendInvoice, invoiceBody(), 'board-token'));
+  });
+
+  it('an invoice with no unit follows the same rule', async () => {
+    world.stripeConnectId = null;
+    const res = await post(sendInvoice, invoiceBody({ unitNumber: undefined, ownerName: 'Acme Roofing' }), 'board-token');
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ emailSent: true, paymentUrl: '', onlinePayments: false });
+    expect(reached('api.stripe.com')).toHaveLength(0);
+  });
+
+  it('a request naming another account creates the session on the building\'s own', async () => {
+    const res = await post(sendInvoice, invoiceBody({ stripeConnectId: 'acct_someoneelse99' }), 'board-token');
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ success: true, onlinePayments: true, stripeSessionId: 'cs_test_1' });
+    const stripe = reached('api.stripe.com');
+    expect(stripe).toHaveLength(1);
+    expect(stripe[0].headers.get('Stripe-Account')).toBe('acct_1234567890');
+    expect(stripe[0].body).not.toContain('acct_someoneelse99');
+  });
+
+  it('a request naming an account cannot switch payments on for a building with none', async () => {
+    world.stripeConnectId = null;
+    const res = await post(sendInvoice, invoiceBody({ stripeConnectId: 'acct_someoneelse99' }), 'board-token');
+    expect(res.status).toBe(200);
+    expect(reached('api.stripe.com')).toHaveLength(0);
   });
 });
 

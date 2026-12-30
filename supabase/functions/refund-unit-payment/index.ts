@@ -6,6 +6,7 @@
 
 import { authenticatorMissing, callerMembership, recentCodeOwed, recentCodeResponse, recordAudit, secondStepOwed, secondStepResponse } from "../_shared/supabaseRest.ts";
 import { guardOrigin } from "../_shared/origin.ts";
+import { buildingStripeAccount } from "../_shared/stripeAccount.ts";
 
 const SB_URL = Deno.env.get("SUPABASE_URL") || "";
 const SB_ANON = Deno.env.get("SUPABASE_ANON_KEY") || "";
@@ -94,25 +95,22 @@ Deno.serve(guardOrigin(async (req) => {
 
     let stripeRefundId: string | null = null;
 
-    // If there's a Stripe payment intent, issue a Stripe refund
+    // A payment taken through Stripe was a charge on the building's own account, so that is where it is
+    // refunded. With no verified account there is nowhere to refund it from: nothing is called and
+    // nothing is posted. A refund never goes out on ONE two's own account.
     if (invoice.stripe_payment_intent_id && STRIPE_KEY) {
+      const stripeAccount = await buildingStripeAccount(tenantId);
+      if (!stripeAccount) {
+        return jsonResponse({ error: "This payment was taken online, and online payments are not on for this building now, so it cannot be refunded here. Reconnect Stripe under Funds, Online payments, or refund it from the association's Stripe dashboard.", code: "payments_not_connected" }, 409);
+      }
       const refundParams = new URLSearchParams();
       refundParams.append("payment_intent", invoice.stripe_payment_intent_id);
-
-      // Check if this is a connected account payment
-      const settings = await sbQuery("GET", "financial_settings", {
-        "tenant_id": `eq.${tenantId}`,
-        "select": "stripe_connect_id",
-      });
 
       const stripeHeaders: Record<string, string> = {
         "Authorization": `Bearer ${STRIPE_KEY}`,
         "Content-Type": "application/x-www-form-urlencoded",
+        "Stripe-Account": stripeAccount,
       };
-
-      if (settings?.stripe_connect_id) {
-        stripeHeaders["Stripe-Account"] = settings.stripe_connect_id;
-      }
 
       const refundRes = await fetch("https://api.stripe.com/v1/refunds", {
         method: "POST",

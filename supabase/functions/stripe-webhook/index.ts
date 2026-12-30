@@ -123,6 +123,22 @@ async function unitMetadataOf(invoice: any, account?: string): Promise<Record<st
   return {};
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * A payment posts to a building's unit ledger only when the event came from
+ * that building's own Stripe account. Metadata names the building, and anyone
+ * who can create a session on any account can write metadata, so the account
+ * the event belongs to is what decides. An event from ONE two's own account
+ * (no `account`) never posts association money.
+ */
+async function fromBuildingsAccount(eventAccount: unknown, tenantId: unknown): Promise<boolean> {
+  if (typeof eventAccount !== "string" || !eventAccount.startsWith("acct_")) return false;
+  if (typeof tenantId !== "string" || !UUID.test(tenantId)) return false;
+  const settings = await sbQuery("GET", "financial_settings", { "tenant_id": `eq.${tenantId}`, "select": "stripe_connect_id" });
+  return !!settings?.stripe_connect_id && settings.stripe_connect_id === eventAccount;
+}
+
 Deno.serve(guardOrigin(async (req) => {
   const signature = req.headers.get("stripe-signature");
   if (!signature) {
@@ -152,6 +168,8 @@ Deno.serve(guardOrigin(async (req) => {
         const stripeRes = await fetch(`https://api.stripe.com/v1/events/${raw.id}`, { headers });
         if (stripeRes.ok) {
           event = await stripeRes.json();
+          // Found on that account, so that is the account it belongs to.
+          if (headers["Stripe-Account"] && !event.account) event.account = headers["Stripe-Account"];
           console.log(`Signature failed but event verified via Stripe API${raw.account ? ` (connected account ${raw.account})` : ""}`);
         }
       }
@@ -186,6 +204,13 @@ Deno.serve(guardOrigin(async (req) => {
           if (meta.invoice_id) {
             // A payment link for one invoice (send-unit-invoice).
             console.log(`Invoice checkout: invoice=${meta.invoice_id}`);
+            const billed = UUID.test(String(meta.invoice_id))
+              ? await sbQuery("GET", "unit_invoices", { "id": `eq.${meta.invoice_id}`, "select": "tenant_id" })
+              : null;
+            if (!(await fromBuildingsAccount(event.account, billed?.tenant_id))) {
+              console.error(`Invoice checkout ${session.id} did not come from the Stripe account of the invoice's building (event account ${event.account || "none"}); not posted`);
+              break;
+            }
             const result = await sbRpc("reconcile_unit_payment", {
               p_stripe_session_id: session.id,
               p_stripe_payment_intent_id: session.payment_intent || null,
@@ -194,6 +219,10 @@ Deno.serve(guardOrigin(async (req) => {
           } else if (meta.unit_number && meta.tenant_id && session.amount_total) {
             // The owner paid a balance from the Pay page (connect-stripe-account create_checkout).
             console.log(`Unit checkout: unit=${meta.unit_number} tenant=${meta.tenant_id}`);
+            if (!(await fromBuildingsAccount(event.account, meta.tenant_id))) {
+              console.error(`Unit checkout ${session.id} did not come from the Stripe account of building ${meta.tenant_id} (event account ${event.account || "none"}); not posted`);
+              break;
+            }
             const result = await sbRpc("record_unit_payment", {
               p_tenant_id: meta.tenant_id,
               p_unit_number: meta.unit_number,
@@ -220,6 +249,10 @@ Deno.serve(guardOrigin(async (req) => {
         const meta = await unitMetadataOf(invoice, event.account);
         if (!meta.unit_number || !meta.tenant_id || !invoice.amount_paid) {
           console.log("invoice.paid without a unit in its metadata, skipping");
+          break;
+        }
+        if (!(await fromBuildingsAccount(event.account, meta.tenant_id))) {
+          console.error(`invoice.paid ${invoice.id} did not come from the Stripe account of building ${meta.tenant_id} (event account ${event.account || "none"}); not posted`);
           break;
         }
         try {

@@ -9,7 +9,7 @@ import { Button, Card, Chip, Inner, PillTabs, TileSwitcher, type TileSection, Ri
 import { dayLabel } from '../../home/calendar';
 import { ONLINE_METHODS, agingTotals, behind, collected, invoiceSummary, monthName, openAssessments, ordinal, unpaidFees, type BehindUnit, type FundsSnapshot } from '../metrics';
 import type { FundsTab } from '../FundsPage';
-import { emailUnitInvoice, invoiceRecipient } from '@/lib/services/invoicing';
+import { NO_PAY_LINK, emailUnitInvoice, invoiceRecipient } from '@/lib/services/invoicing';
 
 type Section = 'ledger' | 'behind' | 'invoices';
 const SECTIONS: Section[] = ['ledger', 'behind', 'invoices'];
@@ -61,7 +61,8 @@ function useChargeEmail(): { notice: ChargeNotice; emailCharge: OnCharged; resen
     if (invoice.status === 'paid') { setNotice({ tone: 'ok', text: `${what} recorded and paid from the unit's credit. No invoice was emailed.` }); return; }
     setNotice({ tone: 'busy', text: `${what} recorded. Emailing the invoice to ${to.email || (invoice.unitNumber ? 'the owner' : to.name)}…` });
     void emailUnitInvoice(invoice, unit, fin.stripeConnectId, fin.tenantId).then(r => {
-      if (r.sent) setNotice({ tone: r.payLink ? 'ok' : 'warn', text: `${what} recorded. Invoice emailed to ${to.email}${r.payLink ? ' with a link to pay online.' : ', but without a link to pay online.'}` });
+      if (r.sent && r.onlinePayments === false) setNotice({ tone: 'warn', text: `${what} recorded. ${NO_PAY_LINK}` });
+      else if (r.sent) setNotice({ tone: r.payLink ? 'ok' : 'warn', text: `${what} recorded. Invoice emailed to ${to.email}${r.payLink ? ' with a link to pay online.' : ', but without a link to pay online.'}` });
       else setNotice({ tone: 'warn', text: `${what} recorded, but the invoice was not emailed: ${r.error}` });
     });
   };
@@ -75,7 +76,8 @@ function useChargeEmail(): { notice: ChargeNotice; emailCharge: OnCharged; resen
     const what = `Invoice ${invoice.id} for ${to.label === 'this payer' ? to.name : to.label} (${fmt(owed)} owed)`;
     setNotice({ tone: 'busy', text: `Emailing ${what} to ${to.email || (invoice.unitNumber ? 'the owner' : to.name)}…` });
     void emailUnitInvoice({ ...invoice, amount: owed }, unit, fin.stripeConnectId, fin.tenantId).then(r => {
-      if (r.sent) setNotice({ tone: r.payLink ? 'ok' : 'warn', text: `${what} emailed to ${to.email}${r.payLink ? ' with a new link to pay online.' : ', but without a link to pay online.'}` });
+      if (r.sent && r.onlinePayments === false) setNotice({ tone: 'warn', text: `${what}: ${NO_PAY_LINK}` });
+      else if (r.sent) setNotice({ tone: r.payLink ? 'ok' : 'warn', text: `${what} emailed to ${to.email}${r.payLink ? ' with a new link to pay online.' : ', but without a link to pay online.'}` });
       else setNotice({ tone: 'warn', text: `${what} was not emailed: ${r.error}` });
     });
   };
