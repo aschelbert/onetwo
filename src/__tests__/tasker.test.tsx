@@ -209,6 +209,115 @@ describe('the lifecycle on the action', () => {
   });
 });
 
+describe('TaskRabbit charges the association, and the charge posts to the ledger', () => {
+  const gl = () => useFinancialStore.getState().generalLedger;
+  const mapping = () => useFinancialStore.getState().glAccountMapping;
+  const toDone = (caseId: string, checkId: string) => {
+    const j = bookAndre(caseId, checkId)!;
+    applyUpdate(j.id, { kind: 'accepted' });
+    applyUpdate(j.id, { kind: 'checked-in' });
+    applyUpdate(j.id, { kind: 'done', hoursWorked: 0.8, note: 'All done.', photos: 2 });
+    return j;
+  };
+
+  it('gives the finished job TaskRabbit\'s receipt number', () => {
+    const { caseId, checkId } = requestAction();
+    const j = toDone(caseId, checkId);
+    expect(jobFor(jobs(), caseId, checkId)!.receiptRef).toBe(`TR-${j.id.slice(3)}`);
+  });
+
+  it('on confirm, posts the bill and its payment under the receipt, paid by TaskRabbit', () => {
+    const { caseId, checkId } = requestAction();
+    const j = toDone(caseId, checkId);
+    const receipt = `TR-${j.id.slice(3)}`;
+    expect(gl()).toEqual([]); // nothing in the books until the board confirms
+
+    confirmAndPay(j.id, 'Maya K.');
+    const wo = wos()[0];
+    expect(wo).toMatchObject({ status: 'paid', amount: 58, invoiceNum: receipt, people: { paidBy: 'TaskRabbit, charged to the association' } });
+    const m = mapping();
+    expect(gl().map(e => [e.debitAcct, e.creditAcct, e.amount])).toEqual([
+      ['5010', m.accountsPayable, 58], // the bill
+      [m.accountsPayable, m.bankAccount, 58], // its payment, from the operating bank account
+    ]);
+    for (const e of gl()) expect(e.memo).toContain(`invoice ${receipt}`);
+
+    const trail = (caseOf(caseId).decisionTrail ?? []).map(e => e.summary);
+    expect(trail).toContain(`Confirmed the work. TaskRabbit charged the association $58, receipt ${receipt}. Work order ${wo.id} invoiced and paid.`);
+    expect(trail.join(' ')).not.toMatch(/and paid Andre/);
+  });
+
+  it('a job confirmed twice posts once', () => {
+    const { caseId, checkId } = requestAction();
+    const j = toDone(caseId, checkId);
+    confirmAndPay(j.id, 'Maya K.');
+    confirmAndPay(j.id, 'Maya K.');
+    expect(gl()).toHaveLength(2);
+  });
+
+  it('a late cancellation with a fee pays the work order at the fee and posts both entries', () => {
+    const { caseId, checkId } = requestAction();
+    const j = bookAndre(caseId, checkId)!;
+    applyUpdate(j.id, { kind: 'accepted' });
+    cancel(j.id, 'Maya K.', undefined, 15);
+    const receipt = `TR-${j.id.slice(3)}`;
+    expect(wos()[0]).toMatchObject({ status: 'paid', amount: 15, title: 'Replace the lobby pendant bulb (cancelled, TaskRabbit fee)', invoiceNum: receipt, people: { paidBy: 'TaskRabbit, charged to the association' } });
+    const m = mapping();
+    expect(gl().map(e => [e.debitAcct, e.creditAcct, e.amount])).toEqual([['5010', m.accountsPayable, 15], [m.accountsPayable, m.bankAccount, 15]]);
+    expect(jobs().find(x => x.id === j.id)).toMatchObject({ status: 'cancelled', cancelFee: 15, receiptRef: receipt });
+    const trail = (caseOf(caseId).decisionTrail ?? []).map(e => e.summary);
+    expect(trail[trail.length - 1]).toBe(`Cancelled the booking with Andre R.: TaskRabbit charged the association a $15 cancellation fee, receipt ${receipt}. Work order ${wos()[0].id} invoiced and paid.`);
+  });
+
+  it('a cancellation with no fee, a zero fee, or before a Tasker accepted posts nothing', () => {
+    const a = requestAction();
+    const j1 = bookAndre(a.caseId, a.checkId)!;
+    applyUpdate(j1.id, { kind: 'accepted' });
+    cancel(j1.id, 'Maya K.', undefined, 0);
+    expect(wos()[0]).toMatchObject({ status: 'approved', amount: 0, title: 'Replace the lobby pendant bulb (cancelled)' });
+
+    const j2 = bookAndre(a.caseId, a.checkId)!; // asked, not accepted: no work order yet
+    cancel(j2.id, 'Maya K.', undefined, 15);
+    expect(wos()).toHaveLength(1);
+    expect(jobs().find(x => x.id === j2.id)).toMatchObject({ status: 'cancelled' });
+    expect(jobs().find(x => x.id === j2.id)!.cancelFee).toBeUndefined();
+    expect(gl()).toEqual([]);
+  });
+
+  it('says who charges, and asks for a cancellation fee only once a Tasker is booked', () => {
+    useAuthStore.setState(s => ({ currentUser: { ...s.currentUser, role: 'BOARD_MEMBER', name: 'Maya K.' } }));
+    const { caseId, checkId } = requestAction();
+    const c = () => caseOf(caseId);
+    const ui = () => <MemoryRouter><CheckAssist c={c()} step={c().steps![0]} stepIndex={0} checkId={checkId} label={CHECK} /></MemoryRouter>;
+    const { rerender } = render(ui());
+    fireEvent.click(screen.getByRole('button', { name: /Book a Tasker/ }));
+    expect(screen.getByText('TaskRabbit charges the association directly. ONE two never handles the payment.')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('radio', { name: /Andre R\./ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Ask Andre/ }));
+    rerender(ui());
+    expect(screen.queryByLabelText('Cancellation fee TaskRabbit charged')).toBeNull(); // asked, not yet accepted
+    fireEvent.click(screen.getByRole('button', { name: 'Tasker accepts' }));
+    rerender(ui());
+    fireEvent.change(screen.getByLabelText('Cancellation fee TaskRabbit charged'), { target: { value: '15' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel the booking' }));
+    expect(wos()[0]).toMatchObject({ status: 'paid', amount: 15 });
+  });
+
+  it('tells the board that confirming records TaskRabbit\'s charge', () => {
+    useAuthStore.setState(s => ({ currentUser: { ...s.currentUser, role: 'BOARD_MEMBER', name: 'Maya K.' } }));
+    const { caseId, checkId } = requestAction();
+    const j = toDone(caseId, checkId);
+    const c = () => caseOf(caseId);
+    const ui = () => <MemoryRouter><CheckAssist c={c()} step={c().steps![0]} stepIndex={0} checkId={checkId} label={CHECK} /></MemoryRouter>;
+    const { rerender } = render(ui());
+    expect(screen.getByText('This records TaskRabbit\'s charge in the books.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /^Confirm & pay \$58/ }));
+    rerender(ui());
+    expect(screen.getByText(new RegExp(`TaskRabbit charged the association \\$58, receipt TR-${j.id.slice(3)}\\.`))).toBeTruthy();
+  });
+});
+
 describe('inside the action', () => {
   it('books from the checklist item and shows the job card in its place', () => {
     useAuthStore.setState(s => ({ currentUser: { ...s.currentUser, role: 'BOARD_MEMBER', name: 'Maya K.' } }));

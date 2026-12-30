@@ -1096,10 +1096,10 @@ export const useFinancialStore = create<FinancialState>()(persist((set, get) => 
     const s = get();
     const wo = s.workOrders.find((w) => w.id === id);
     if (!wo || wo.status !== 'invoiced') return '';
-    // With the two-person rule on, whoever raised or approved a bill cannot pay it. A job paid automatically under the Tasker limit is not a person paying.
+    // With the two-person rule on, whoever raised or approved a bill cannot pay it. A Tasker job is charged by TaskRabbit to the association, not paid by a person here: this records that charge.
     const why = opts?.automatic ? '' : payBlocker(wo.people, actor(), controlRules());
     if (why) return why;
-    const payer = opts?.automatic ? 'Automatic, under the Tasker limit' : actor();
+    const payer = opts?.automatic ? 'TaskRabbit, charged to the association' : actor();
     const m = mappingOf(s.glAccountMapping);
     // A reserve expense is paid from the reserve bank account.
     const acct = s.chartOfAccounts.find(a => a.num === wo.acctNum);

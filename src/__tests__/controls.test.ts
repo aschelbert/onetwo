@@ -63,6 +63,6 @@ describe('the ledger records who did what', () => {
     fin().approveWorkOrder(wo().id);
     fin().receiveInvoice(wo().id, 'T-1', 80, '2026-11-20');
     expect(fin().payWorkOrder(wo().id, '2026-11-22', { automatic: true })).toBe('');
-    expect(wo().people?.paidBy).toBe('Automatic, under the Tasker limit');
+    expect(wo().people?.paidBy).toBe('TaskRabbit, charged to the association');
   });
 });

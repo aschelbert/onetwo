@@ -22,7 +22,7 @@ export type TaskerJobStatus =
   | 'scope-request'    // the Tasker asked for more time or parts
   | 'done'             // the Tasker marked it done; the board reviews
   | 'problem'          // the board reported a problem; payment held
-  | 'paid'             // confirmed and paid; the work order is paid
+  | 'paid'             // confirmed; TaskRabbit charged the association and the work order is paid
   | 'tasker-cancelled'
   | 'cancelled';       // the board cancelled
 
@@ -54,6 +54,10 @@ export interface TaskerJob {
   scope?: { extraHours: number; parts: number; note: string };
   final?: { hoursWorked: number; billedHours: number; amount: number; note: string; photos: number };
   problem?: string;
+  /** TaskRabbit's receipt for what it charged the association. In demo, `TR-` and the job's id. */
+  receiptRef?: string;
+  /** What TaskRabbit charged for a late cancellation, when the board cancelled close to the start. */
+  cancelFee?: number;
   /** A return visit to fix a reported problem is free. */
   returnVisit?: boolean;
   rating?: number;
