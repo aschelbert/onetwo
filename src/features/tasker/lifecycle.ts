@@ -4,13 +4,19 @@
  *   book         the board asks a Tasker (over the per-job limit only after a board vote on the action)
  *   accepted     a work order is opened on the action and approved; the owner hears it is scheduled
  *   on the way → checked in → (scope request) → done
- *   confirm      the final bill is entered as the work order's invoice and paid;
+ *   confirm      TaskRabbit's charge is recorded: the final bill is entered as the
+ *                work order's invoice, under TaskRabbit's receipt number, and paid;
  *                the checklist item ticks, so the step can complete
  *   rate         the Tasker shows first next time if the board rated them well
  *
  * Off the happy path: no reply (choose again), the Tasker cancels (rebook on
- * the same work order), the board cancels, a problem with the work (payment
- * held; free return visit, or cancel), and a licensed trade found on site.
+ * the same work order), the board cancels (a late-cancellation fee TaskRabbit
+ * charged is recorded the same way as a bill), a problem with the work
+ * (payment held; free return visit, or cancel), and a licensed trade found on
+ * site.
+ *
+ * TaskRabbit charges the association directly. Nothing here moves money: it
+ * records TaskRabbit's charge in the association's books.
  *
  * Every step writes one line to the action's decision trail. `applyUpdate` is
  * what TaskRabbit's webhooks will call once the partner API is live; until
@@ -61,6 +67,8 @@ const trail = (caseId: string, actor: string, summary: string, woId?: string | n
     ...(woId ? { linkedEntityType: 'work_order', linkedEntityId: woId } : {}),
   });
 const job = (id: string) => useTaskerStore.getState().jobs.find(j => j.id === id);
+/** TaskRabbit's receipt number for a job. In demo it is made from the job's id; live, TaskRabbit sends it. */
+const receiptFor = (j: Pick<TaskerJob, 'id' | 'receiptRef'>) => j.receiptRef ?? `TR-${j.id.slice(3)}`;
 
 /** The owner's request behind the action, if there is one: they hear about the booking there. */
 function tellOwner(j: TaskerJob, text: string) {
@@ -162,7 +170,7 @@ export function applyUpdate(jobId: string, u: TaskerUpdate): void {
       if (j.status !== 'working') return;
       const billedHours = j.returnVisit ? 0 : Math.max(MIN_BILLED_HOURS, Math.ceil(u.hoursWorked * 4) / 4);
       const amount = j.returnVisit ? (j.final?.amount ?? 0) : Math.round(billedHours * j.rate) + j.parts;
-      store.updateJob(j.id, { status: 'done', final: { hoursWorked: u.hoursWorked, billedHours: j.returnVisit ? (j.final?.billedHours ?? 0) : billedHours, amount, note: u.note, photos: u.photos } }, { who, text: `Marked done: ${u.photos} photos` });
+      store.updateJob(j.id, { status: 'done', receiptRef: receiptFor(j), final: { hoursWorked: u.hoursWorked, billedHours: j.returnVisit ? (j.final?.billedHours ?? 0) : billedHours, amount, note: u.note, photos: u.photos } }, { who, text: `Marked done: ${u.photos} photos` });
       trail(j.caseId, who, `${j.taskerName} marked it done${j.returnVisit ? ' (return visit, no charge)' : `: ${billedHours} hr billed, ${fmt(amount)}`}. "${u.note}"`);
       return;
     }
@@ -194,10 +202,26 @@ export function answerScope(jobId: string, approve: boolean, by: string): SpendG
   return gate;
 }
 
-/** The board cancels before the work starts. */
-export function cancel(jobId: string, by: string, reason = 'Cancelled by the board'): void {
+/**
+ * The board cancels before the work starts. `fee` is what TaskRabbit charged the
+ * association for cancelling late: the work order becomes that fee and posts the
+ * same two entries a finished job does (the bill, then its payment).
+ */
+export function cancel(jobId: string, by: string, reason = 'Cancelled by the board', fee?: number): void {
   const j = job(jobId);
   if (!j || ['working', 'scope-request', 'done', 'paid', 'cancelled'].includes(j.status)) return;
+  const charged = j.woId && fee && Number.isFinite(fee) && fee > 0 ? Math.round(fee * 100) / 100 : 0;
+  if (j.woId && charged) {
+    const receiptRef = receiptFor(j);
+    useTaskerStore.getState().updateJob(j.id, { status: 'cancelled', eta: undefined, cancelFee: charged, receiptRef }, { who: by, text: `${reason}. TaskRabbit charged a ${fmt(charged)} cancellation fee.` });
+    useFinancialStore.getState().updateWorkOrder(j.woId, { amount: charged, title: `${j.title} (cancelled, TaskRabbit fee)` });
+    if (useFinancialStore.getState().workOrders.find(w => w.id === j.woId)?.status === 'draft') useFinancialStore.getState().approveWorkOrder(j.woId);
+    useFinancialStore.getState().receiveInvoice(j.woId, receiptRef, charged);
+    useFinancialStore.getState().payWorkOrder(j.woId, undefined, { automatic: true });
+    trail(j.caseId, by, `Cancelled the booking with ${j.taskerName}: TaskRabbit charged the association a ${fmt(charged)} cancellation fee, receipt ${receiptRef}. Work order ${j.woId} invoiced and paid.`, j.woId);
+    tellOwner(j, 'The Tasker visit we scheduled is cancelled. We will update you here.');
+    return;
+  }
   useTaskerStore.getState().updateJob(j.id, { status: 'cancelled', eta: undefined }, { who: by, text: reason });
   if (j.woId) useFinancialStore.getState().updateWorkOrder(j.woId, { amount: 0, title: `${j.title} (cancelled)` });
   trail(j.caseId, by, `Cancelled the booking with ${j.taskerName}.${j.woId ? ` Work order ${j.woId} set to $0.` : ''}`, j.woId);
@@ -221,19 +245,22 @@ export function acceptReturnVisit(jobId: string, date: string, slot: TimeSlotId,
 }
 
 /**
- * Confirm the work and pay: the final bill is entered as the work order's
- * invoice and paid (Funds posts both), and the checklist item ticks.
+ * Confirm the work. TaskRabbit charges the association; this records that
+ * charge in the books: the final bill is entered as the work order's invoice
+ * under TaskRabbit's receipt number and paid (Funds posts both), and the
+ * checklist item ticks.
  */
 export function confirmAndPay(jobId: string, by: string): void {
   const j = job(jobId);
   if (!j?.final || j.status !== 'done') return;
   const fin = useFinancialStore.getState();
+  const receiptRef = receiptFor(j);
   if (j.woId) {
-    fin.receiveInvoice(j.woId, `TR-${j.id.slice(3)}`, j.final.amount);
+    fin.receiveInvoice(j.woId, receiptRef, j.final.amount);
     useFinancialStore.getState().payWorkOrder(j.woId, undefined, { automatic: true });
   }
-  useTaskerStore.getState().updateJob(j.id, { status: 'paid' }, { who: by, text: `Confirmed and paid ${fmt(j.final.amount)}` });
-  trail(j.caseId, by, `Confirmed the work and paid ${j.taskerName} ${fmt(j.final.amount)}.${j.woId ? ` Work order ${j.woId} invoiced and paid.` : ''}`, j.woId);
+  useTaskerStore.getState().updateJob(j.id, { status: 'paid', receiptRef }, { who: by, text: `Confirmed. TaskRabbit charged the association ${fmt(j.final.amount)}` });
+  trail(j.caseId, by, `Confirmed the work. TaskRabbit charged the association ${fmt(j.final.amount)}, receipt ${receiptRef}.${j.woId ? ` Work order ${j.woId} invoiced and paid.` : ''}`, j.woId);
   const ck = caseOf(j.caseId)?.steps?.[j.stepIdx]?.checks?.find(x => x.id === j.checkId);
   if (ck && !ck.checked) useIssuesStore.getState().toggleCheck(j.caseId, j.stepIdx, j.checkId);
 }

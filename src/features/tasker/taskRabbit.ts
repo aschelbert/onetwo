@@ -13,9 +13,22 @@
  * `applyUpdate` (lifecycle.ts) with the same `TaskerUpdate` shapes the demo
  * simulator sends. Nothing else in the app changes.
  *
+ * The money rule: TaskRabbit charges the association. TaskRabbit is the payee
+ * on the association's card or bank statement. ONE two never charges,
+ * collects, holds, refunds or marks up a Tasker job, and stores no payment
+ * method for one. What the app does is record TaskRabbit's charge in the
+ * association's books, against TaskRabbit's receipt.
+ *
  * Not yet checked against TaskRabbit's partner documentation: category names,
  * the service and trust fee, the time to accept, and the late-cancel rule.
  * Each is marked VERIFY below.
+ *
+ * VERIFY, and this one decides whether live booking can be built at all:
+ * whether TaskRabbit bills the association directly for partner bookings. The
+ * published partner API bills the partner. Until TaskRabbit says yes in
+ * writing, TASKER_MODE stays 'demo'. If the answer is no, the live version is
+ * a hand-off: the board books and pays on TaskRabbit with the association's
+ * own account, then records the job here.
  */
 
 export type TaskerMode = 'demo' | 'live';

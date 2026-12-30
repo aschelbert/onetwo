@@ -129,6 +129,7 @@ function BookingForm({ c, stepIndex, checkId, canBook, onVote, onWorkOrder, afte
           <span className="text-[12px] text-ink-500">Est. {fmt(estimate)} for labour, plus TaskRabbit's fee on the final bill. Charged to Maintenance &amp; Repairs once you confirm the work.</span>
           <button type="button" className={RED} disabled={!canBook || !gate.ok || !chosen} onClick={submit}>{chosen ? `Ask ${chosen.name.split(' ')[0]} · est. ${fmt(estimate)}` : 'No Taskers for this kind of job'}</button>
         </div>
+        <p className="text-[12px] text-ink-500">TaskRabbit charges the association directly. ONE two never handles the payment.</p>
         {!canBook && <p className="text-[11px] text-ink-400">Board members and the manager can book Taskers.</p>}
       </div>
     </div>
@@ -167,6 +168,7 @@ function JobCard({ j, c, canBook, onVote, onWorkOrder }: { j: TaskerJob; c: Case
   const [problem, setProblem] = useState('');
   const [writingProblem, setWritingProblem] = useState(false);
   const [scopeGate, setScopeGate] = useState<SpendGate | null>(null);
+  const [cancelFee, setCancelFee] = useState('');
   const others = searchTaskers(j.category, ratingsHere()).filter(t => t.id !== j.taskerId);
   const stage = TRACK.findIndex(t => t.at.includes(j.status));
   const s = STATUS[j.status];
@@ -241,9 +243,12 @@ function JobCard({ j, c, canBook, onVote, onWorkOrder }: { j: TaskerJob; c: Case
               <button type="button" className={GHOST} onClick={() => setWritingProblem(false)}>Back</button>
             </form>
           ) : (
-            <div className="flex flex-wrap gap-2">
-              <button type="button" className={PRIMARY} disabled={!canBook} onClick={() => confirmAndPay(j.id, me)}>Confirm &amp; pay {fmt(j.final.amount)}</button>
-              <button type="button" className={GHOST} disabled={!canBook} onClick={() => setWritingProblem(true)}>Report a problem</button>
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className={PRIMARY} disabled={!canBook} onClick={() => confirmAndPay(j.id, me)}>Confirm &amp; pay {fmt(j.final.amount)}</button>
+                <button type="button" className={GHOST} disabled={!canBook} onClick={() => setWritingProblem(true)}>Report a problem</button>
+              </div>
+              <p className="text-[12px] text-ink-500">This records TaskRabbit's charge in the books.</p>
             </div>
           )}
         </div>
@@ -261,7 +266,7 @@ function JobCard({ j, c, canBook, onVote, onWorkOrder }: { j: TaskerJob; c: Case
 
       {j.status === 'paid' && (
         <div className="space-y-2 text-[13px] text-ink-700">
-          <p>Paid {fmt(j.final?.amount ?? 0)}.{j.woId ? ` Work order ${j.woId} is invoiced and paid in Funds.` : ''} The checklist item is ticked.</p>
+          <p>TaskRabbit charged the association {fmt(j.final?.amount ?? 0)}{j.receiptRef ? `, receipt ${j.receiptRef}` : ''}.{j.woId ? ` Work order ${j.woId} is invoiced and paid in Funds.` : ''} The checklist item is ticked.</p>
           {j.rating ? <p className="text-[12px] text-ink-500">You rated {j.taskerName} {j.rating} of 5.</p> : (
             <div className="flex flex-wrap items-center gap-1.5"><span className="text-[12px] text-ink-500">Rate {j.taskerName.split(' ')[0]}:</span>
               {[1, 2, 3, 4, 5].map(n => <button key={n} type="button" className={GHOST} aria-label={`${n} of 5`} onClick={() => rate(j.id, n, me)}>{'★'.repeat(n)}</button>)}
@@ -272,9 +277,18 @@ function JobCard({ j, c, canBook, onVote, onWorkOrder }: { j: TaskerJob; c: Case
       )}
 
       {['requested', 'scheduled', 'on-the-way', 'no-reply', 'tasker-cancelled'].includes(j.status) && (
-        <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className={QUIET} disabled={!canBook} onClick={() => cancel(j.id, me)}>{j.status === 'requested' || j.status === 'no-reply' ? 'Withdraw' : j.status === 'tasker-cancelled' ? 'Close the job' : 'Cancel the booking'}</button>
-          {(j.status === 'scheduled' || j.status === 'on-the-way') && <span className="text-[11px] text-ink-400">TaskRabbit may charge a late-cancellation fee close to the start time.</span>}
+        <div className="space-y-2">
+          {(j.status === 'scheduled' || j.status === 'on-the-way') && (
+            <div className="max-w-xs">
+              <Field label="Cancellation fee TaskRabbit charged">
+                <input type="number" min="0" step="0.01" inputMode="decimal" className={INPUT} value={cancelFee} placeholder="Optional" disabled={!canBook} onChange={e => setCancelFee(e.target.value)} />
+              </Field>
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className={QUIET} disabled={!canBook} onClick={() => cancel(j.id, me, undefined, j.status === 'scheduled' || j.status === 'on-the-way' ? parseFloat(cancelFee) || undefined : undefined)}>{j.status === 'requested' || j.status === 'no-reply' ? 'Withdraw' : j.status === 'tasker-cancelled' ? 'Close the job' : 'Cancel the booking'}</button>
+            {(j.status === 'scheduled' || j.status === 'on-the-way') && <span className="text-[11px] text-ink-400">TaskRabbit may charge a late-cancellation fee close to the start time.</span>}
+          </div>
         </div>
       )}
 

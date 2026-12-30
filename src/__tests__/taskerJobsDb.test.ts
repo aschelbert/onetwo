@@ -49,6 +49,15 @@ describe('tasker_jobs', () => {
     expect((db.upserts[0].data as TaskerJob).title).toBe('Lobby bulb');
   });
 
+  it('saves TaskRabbit\'s receipt and any cancellation fee as columns, empty until there is one', async () => {
+    useTaskerStore.getState().addJob(job());
+    await flush();
+    expect(db.upserts[0]).toMatchObject({ receipt_ref: null, cancel_fee: null });
+    useTaskerStore.getState().updateJob('TJ-1', { status: 'cancelled', receiptRef: 'TR-1', cancelFee: 15 });
+    await flush();
+    expect(db.rows.get('t1:TJ-1')).toMatchObject({ status: 'cancelled', receipt_ref: 'TR-1', cancel_fee: 15 });
+  });
+
   it('saves every change in order, so the table ends on the latest status even when a save is slow', async () => {
     db.slowFirst = true;
     useTaskerStore.getState().addJob(job());

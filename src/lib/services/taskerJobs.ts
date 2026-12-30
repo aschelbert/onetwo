@@ -3,8 +3,8 @@ import type { TaskerJob } from '@/store/useTaskerStore';
 
 /**
  * Tasker jobs in tasker_jobs (migration 068). The whole job is kept in `data`;
- * status, the action, the checklist item, the Tasker and the work order are
- * columns too. Board, manager and account owner only (RLS): an owner's load
+ * status, the action, the checklist item, the Tasker, the work order and
+ * TaskRabbit's receipt are columns too. Board, manager and account owner only (RLS): an owner's load
  * returns none.
  */
 export async function fetchTaskerJobs(tenantId: string): Promise<TaskerJob[] | null> {
@@ -25,6 +25,8 @@ export async function saveTaskerJob(tenantId: string, j: TaskerJob): Promise<boo
     status: j.status,
     tasker_id: j.taskerId,
     work_order_local_id: j.woId,
+    receipt_ref: j.receiptRef ?? null,
+    cancel_fee: j.cancelFee ?? null,
     data: j,
     updated_at: new Date().toISOString(),
   }, { onConflict: 'tenant_id,id' });
