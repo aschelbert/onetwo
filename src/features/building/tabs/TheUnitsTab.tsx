@@ -4,6 +4,7 @@ import { useBuildingStore } from '@/store/useBuildingStore';
 import { useAuthStore } from '@/store/useAuthStore';
 import { supabase, getActiveTenantId } from '@/lib/supabase';
 import Modal from '@/components/ui/Modal';
+import { NO_PAY_LINK } from '@/lib/services/invoicing';
 import type { Unit, UnitInvoice } from '@/types/financial';
 
 const fmt = (n: number) => '$' + n.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
@@ -222,7 +223,7 @@ export default function TheUnitsTab({ variant = 'fiscal', compact = false }: { v
       }
 
       if (data.success && data.emailSent) {
-        return { sent: true, paymentUrl: data.paymentUrl, error: data.stripeError ? `Email sent but Stripe failed: ${data.stripeError}` : undefined };
+        return { sent: true, paymentUrl: data.paymentUrl, error: data.stripeError ? `Email sent but Stripe failed: ${data.stripeError}` : data.onlinePayments === false ? NO_PAY_LINK : undefined };
       }
       if (data.emailOptedOut) return { sent: false, error: 'This owner has email turned off, so the invoice was not emailed. They can turn it back on from their Account page, or you can from Users.' };
       return { sent: false, error: data.error || 'Email delivery failed — check the email sender domain.' };
@@ -243,7 +244,7 @@ export default function TheUnitsTab({ variant = 'fiscal', compact = false }: { v
     setSending(false);
     const unit = store.units.find(u => u.number === selected);
     if (result.sent) {
-      alert(`✅ Late fee of ${fmt(amount)} imposed on Unit ${selected}.\nInvoice ${invoice.id} created.\nEmail sent to ${unit?.email}.${result.paymentUrl ? '\n✅ Stripe payment link included.' : '\n⚠️ No Stripe payment link — ' + (result.error || 'check STRIPE_SECRET_KEY secret.')}`);
+      alert(`✅ Late fee of ${fmt(amount)} imposed on Unit ${selected}.\nInvoice ${invoice.id} created.\nEmail sent to ${unit?.email}.${result.paymentUrl ? '\n✅ Stripe payment link included.' : '\n⚠️ ' + (result.error || NO_PAY_LINK)}`);
     } else {
       alert(`Late fee of ${fmt(amount)} imposed on Unit ${selected}.\nInvoice ${invoice.id} created.\n⚠️ Email: ${result.error}`);
     }
@@ -259,7 +260,7 @@ export default function TheUnitsTab({ variant = 'fiscal', compact = false }: { v
     setSending(false);
     const unit = store.units.find(u => u.number === selected);
     if (result.sent) {
-      alert(`✅ Special assessment of ${fmt(amount)} added to Unit ${selected}.\nInvoice ${invoice.id} created.\nEmail sent to ${unit?.email}.${result.paymentUrl ? '\n✅ Stripe payment link included.' : '\n⚠️ No Stripe payment link — ' + (result.error || 'check STRIPE_SECRET_KEY secret.')}`);
+      alert(`✅ Special assessment of ${fmt(amount)} added to Unit ${selected}.\nInvoice ${invoice.id} created.\nEmail sent to ${unit?.email}.${result.paymentUrl ? '\n✅ Stripe payment link included.' : '\n⚠️ ' + (result.error || NO_PAY_LINK)}`);
     } else {
       alert(`Special assessment of ${fmt(amount)} added to Unit ${selected}.\nInvoice ${invoice.id} created.\n⚠️ Email: ${result.error}`);
     }

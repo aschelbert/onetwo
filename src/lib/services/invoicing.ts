@@ -4,6 +4,11 @@ import type { UnitInvoice, Unit } from '@/types/financial';
 /**
  * Sends a unit invoice to Stripe (creates Checkout session) and emails the payment link.
  * Uses supabase.functions.invoke() which auto-handles auth via the existing session.
+ *
+ * The Stripe account is never sent: the function uses the building's own
+ * verified account from the database, and with none it emails without a pay
+ * link. The `stripeConnectId` arguments below are kept for their callers and
+ * are not used.
  */
 // An invoice is created with a local id and gets its database id once the
 // insert returns. The function that emails it needs the database id: that is
@@ -27,6 +32,8 @@ export interface InvoiceEmailResult {
   sent: boolean;
   /** True when the email carries an online payment link. */
   payLink: boolean;
+  /** False when the building has no verified Stripe account, which is why there is no link. */
+  onlinePayments?: boolean;
   error?: string;
 }
 
@@ -41,6 +48,9 @@ export function invoiceRecipient(invoice: UnitInvoice, unit: Unit | undefined): 
  * or to the vendor or outside party it bills, who pays without signing in.
  * Used where a person creates a charge by hand and needs to know whether the payer was told.
  */
+/** What the board reads when an invoice was emailed with no pay link because the building takes no payment online. */
+export const NO_PAY_LINK = 'Emailed without a pay link. Connect Stripe under Funds, Online payments, to take payment online.';
+
 export async function emailUnitInvoice(
   invoice: UnitInvoice,
   unit: Unit | undefined,
@@ -65,7 +75,6 @@ export async function emailUnitInvoice(
         amount: invoice.amount,
         description: invoice.description,
         type: invoice.type,
-        stripeConnectId,
         tenantId,
       },
     });
@@ -75,7 +84,7 @@ export async function emailUnitInvoice(
       try { detail = (await (error as { context?: Response }).context?.json())?.error ?? ''; } catch { /* no body */ }
       return { sent: false, payLink: false, error: detail || error.message || 'The email could not be sent.' };
     }
-    if (data?.success && data.emailSent) return { sent: true, payLink: !!data.paymentUrl };
+    if (data?.success && data.emailSent) return { sent: true, payLink: !!data.paymentUrl, ...(data.onlinePayments === false ? { onlinePayments: false } : {}) };
     if (data?.emailOptedOut) return { sent: false, payLink: false, error: invoice.unitNumber ? `Unit ${invoice.unitNumber}'s owner has email turned off, so the invoice was not emailed. They can turn it back on from their Account page, or the board can from Users.` : `${to.label} has asked not to be emailed, so the invoice was not emailed.` };
     return { sent: false, payLink: false, error: data?.error || 'The email was not accepted for delivery.' };
   } catch (err) {
@@ -105,7 +114,6 @@ export async function sendInvoiceToStripe(
         description: invoice.description,
         type: invoice.type,
         buildingName,
-        stripeConnectId,
         tenantId,
       },
     });

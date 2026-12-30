@@ -4,7 +4,7 @@
 // Verification itself (marking the building complete, emailing the board, the owners' announcement)
 // lives in _shared/stripeAccount.ts, shared with stripe-webhook and the daily stripe-account-status job.
 
-import { STRIPE_SETTINGS_SELECT, accountState, confirmIfVerified, saveConnectedAccount } from "../_shared/stripeAccount.ts";
+import { STRIPE_SETTINGS_SELECT, accountState, buildingStripeAccount, confirmIfVerified, saveConnectedAccount } from "../_shared/stripeAccount.ts";
 import { authenticatorMissing, callerMembership, recentCodeOwed, recentCodeResponse, recordAudit, secondStepOwed, secondStepResponse } from "../_shared/supabaseRest.ts";
 import { guardOrigin } from "../_shared/origin.ts";
 
@@ -43,6 +43,11 @@ function jsonResponse(data: unknown, status = 200) {
   });
 }
 
+/** What the owner-side payment actions answer when the building has no verified Stripe account: nothing is created anywhere. */
+function paymentsNotConnected() {
+  return jsonResponse({ error: "Online payments are not on for this building yet", code: "payments_not_connected" }, 409);
+}
+
 Deno.serve(guardOrigin(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: cors });
@@ -69,7 +74,7 @@ Deno.serve(guardOrigin(async (req) => {
     }
     const tenantId = tu.tenant_id;
 
-    const { action, buildingName, returnUrl, amount, description, unitNumber, stripeConnectId: bodyConnectId, customerId } = body;
+    const { action, buildingName, returnUrl, amount, description, unitNumber, customerId } = body;
     if ((action === "create" || action === "check_status") && tu.role !== "board_member") {
       return jsonResponse({ error: "Only board members can manage Stripe Connect" }, 403);
     }
@@ -216,14 +221,9 @@ Deno.serve(guardOrigin(async (req) => {
     // ═══ ACTION: create_checkout ═══
     // Creates a Stripe Checkout session for a one-time unit payment on the connected account
     if (action === "create_checkout") {
-      const settings = await sbQuery("GET", "financial_settings", {
-        "tenant_id": `eq.${tenantId}`,
-        "select": "stripe_connect_id",
-      });
-      const acctId = bodyConnectId || settings?.stripe_connect_id;
-      if (!acctId) {
-        return jsonResponse({ error: "No Stripe Connect account found" }, 404);
-      }
+      // The building's own verified account, never one named by the request.
+      const acctId = await buildingStripeAccount(tenantId);
+      if (!acctId) return paymentsNotConnected();
 
       const params = new URLSearchParams();
       params.append("mode", "payment");
@@ -233,7 +233,6 @@ Deno.serve(guardOrigin(async (req) => {
       params.append("line_items[0][price_data][unit_amount]", String(Math.round((amount || 0) * 100)));
       params.append("line_items[0][price_data][product_data][name]", description || "HOA Payment");
       params.append("line_items[0][quantity]", "1");
-      params.append("payment_intent_data[application_fee_amount]", String(Math.round((amount || 0) * 100 * 0.029)));
       // The webhook posts the payment to the unit's ledger from these.
       if (unitNumber) params.append("metadata[unit_number]", unitNumber);
       params.append("metadata[tenant_id]", tenantId);
@@ -261,14 +260,9 @@ Deno.serve(guardOrigin(async (req) => {
     // ═══ ACTION: create_subscription ═══
     // Creates a Stripe Checkout session in subscription mode for recurring HOA payments
     if (action === "create_subscription") {
-      const settings = await sbQuery("GET", "financial_settings", {
-        "tenant_id": `eq.${tenantId}`,
-        "select": "stripe_connect_id",
-      });
-      const acctId = bodyConnectId || settings?.stripe_connect_id;
-      if (!acctId) {
-        return jsonResponse({ error: "No Stripe Connect account found" }, 404);
-      }
+      // The building's own verified account, never one named by the request.
+      const acctId = await buildingStripeAccount(tenantId);
+      if (!acctId) return paymentsNotConnected();
 
       const params = new URLSearchParams();
       params.append("mode", "subscription");
@@ -279,7 +273,6 @@ Deno.serve(guardOrigin(async (req) => {
       params.append("line_items[0][price_data][product_data][name]", "Monthly HOA Fee");
       params.append("line_items[0][price_data][recurring][interval]", "month");
       params.append("line_items[0][quantity]", "1");
-      params.append("subscription_data[application_fee_percent]", "2.9");
       // On the session and on the subscription itself, so every month's invoice.paid names the unit.
       if (unitNumber) params.append("metadata[unit_number]", unitNumber);
       params.append("metadata[tenant_id]", tenantId);
@@ -309,14 +302,9 @@ Deno.serve(guardOrigin(async (req) => {
     // ═══ ACTION: create_billing_portal ═══
     // Creates a Stripe Billing Portal session for residents to manage payment methods
     if (action === "create_billing_portal") {
-      const settings = await sbQuery("GET", "financial_settings", {
-        "tenant_id": `eq.${tenantId}`,
-        "select": "stripe_connect_id",
-      });
-      const acctId = bodyConnectId || settings?.stripe_connect_id;
-      if (!acctId) {
-        return jsonResponse({ error: "No Stripe Connect account found" }, 404);
-      }
+      // The building's own verified account, never one named by the request.
+      const acctId = await buildingStripeAccount(tenantId);
+      if (!acctId) return paymentsNotConnected();
 
       if (!customerId) {
         return jsonResponse({ error: "Customer ID required for billing portal" }, 400);

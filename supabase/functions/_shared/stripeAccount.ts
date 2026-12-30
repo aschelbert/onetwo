@@ -72,6 +72,22 @@ export async function saveConnectedAccount(tenantId: string, stripeConnectId: st
   return res.ok;
 }
 
+/**
+ * The one way a function chooses a Stripe account for a building's money: the
+ * building's own Connect account, and only once Stripe has verified it. Null
+ * means the building takes no payment online, and the caller makes no Stripe
+ * call at all. An account id is never taken from a request, and association
+ * money is never charged, refunded or held on ONE two's own account.
+ */
+export async function buildingStripeAccount(tenantId: string): Promise<string | null> {
+  if (!tenantId) return null;
+  const [settings] = await sbGetMany<{ stripe_connect_id: string | null; stripe_onboarding_complete: boolean | null }>(
+    "financial_settings", `tenant_id=eq.${encodeURIComponent(tenantId)}&select=stripe_connect_id,stripe_onboarding_complete&limit=1`);
+  const id = settings?.stripe_connect_id;
+  if (typeof id !== "string" || !/^acct_[A-Za-z0-9]+$/.test(id)) return null;
+  return settings?.stripe_onboarding_complete === true ? id : null;
+}
+
 export function accountState(account: Record<string, unknown>): StripeAccountState {
   const req = (account.requirements ?? {}) as { currently_due?: string[]; past_due?: string[] };
   return {
