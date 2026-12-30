@@ -4,11 +4,13 @@
 // Only a signed-in board member, property manager or account owner of the
 // building may call it: the caller is verified before anything is read from
 // the body, and the building's name and Stripe account come from the database,
-// not from the request.
+// not from the request. The session is only ever created on the building's own
+// verified Stripe account; without one, the email goes with no pay link.
 
 import { authUser, canManageBuilding, cors, escapeHtml, jsonResponse, membershipIn, restGetOne } from "../_shared/supabaseRest.ts";
 import { sendEmail } from "../_shared/email.ts";
 import { guardOrigin } from "../_shared/origin.ts";
+import { buildingStripeAccount } from "../_shared/stripeAccount.ts";
 
 const STRIPE_KEY = Deno.env.get("STRIPE_SECRET_KEY") || "";
 const SITE_URL = Deno.env.get("SITE_URL") || "https://app.getonetwo.com";
@@ -53,17 +55,10 @@ Deno.serve(guardOrigin(async (req) => {
       return jsonResponse({ error: "Missing required fields: ownerEmail, amount, description" }, 400);
     }
 
-    // The building's own name and Stripe account, whatever the request says.
+    // The building's own name and its own verified Stripe account, whatever the request says.
     const tenant = await restGetOne("tenants", { "id": `eq.${tenantId}`, "select": "name" });
     const buildingName: string = tenant?.name || "Your HOA";
-    let stripeConnectId = "";
-    if (body.stripeConnectId) {
-      const settings = await restGetOne("financial_settings", { "tenant_id": `eq.${tenantId}`, "select": "stripe_connect_id" });
-      if (!settings?.stripe_connect_id || settings.stripe_connect_id !== body.stripeConnectId) {
-        return jsonResponse({ error: "That Stripe account is not connected to this building" }, 403);
-      }
-      stripeConnectId = settings.stripe_connect_id;
-    }
+    const stripeAccount = await buildingStripeAccount(tenantId);
 
     // An invoice with no unit bills a vendor or an outside party, named by ownerName.
     const outside = !unitNumber;
@@ -73,8 +68,12 @@ Deno.serve(guardOrigin(async (req) => {
     let stripeSessionId = "";
     let stripeError = "";
 
-    // Create Stripe Checkout Session
-    if (STRIPE_KEY) {
+    // The pay link is a Checkout session on the building's own account, so the money goes from the
+    // payer to the association. A building with no verified account gets the email without a link:
+    // no session is ever created on ONE two's own account.
+    if (!stripeAccount) {
+      console.log("No verified Stripe account for this building: emailing without a pay link");
+    } else if (STRIPE_KEY) {
       const stripeParams = new URLSearchParams();
       stripeParams.append("mode", "payment");
       // An owner lands back in My Unit; an outside party has no login, so they get a page that needs none.
@@ -92,19 +91,14 @@ Deno.serve(guardOrigin(async (req) => {
       stripeParams.append("metadata[type]", type || "invoice");
       stripeParams.append("metadata[tenant_id]", tenantId);
 
-      // If a real Stripe Connect account ID is provided, create the session on that account
-      // with an application fee. Otherwise, create on the platform account.
       const headers: Record<string, string> = {
         "Authorization": `Bearer ${STRIPE_KEY}`,
         "Content-Type": "application/x-www-form-urlencoded",
+        "Stripe-Account": stripeAccount,
       };
-
-      if (stripeConnectId.startsWith("acct_") && stripeConnectId.length > 10) {
-        headers["Stripe-Account"] = stripeConnectId;
-        // Add application fee (2.9% platform fee)
-        stripeParams.append("payment_intent_data[application_fee_amount]", String(Math.round(amount * 100 * 0.029)));
-        console.log("Creating Checkout on connected account:", stripeConnectId);
-      }
+      // Add application fee (2.9% platform fee)
+      stripeParams.append("payment_intent_data[application_fee_amount]", String(Math.round(amount * 100 * 0.029)));
+      console.log("Creating Checkout on connected account:", stripeAccount);
 
       const stripeRes = await fetch("https://api.stripe.com/v1/checkout/sessions", {
         method: "POST",
@@ -215,6 +209,8 @@ Deno.serve(guardOrigin(async (req) => {
       paymentUrl,
       stripeSessionId,
       stripeError: stripeError || null,
+      // False when the building has no verified Stripe account, so the email went without a pay link.
+      onlinePayments: !!stripeAccount,
       invoiceId,
     });
 

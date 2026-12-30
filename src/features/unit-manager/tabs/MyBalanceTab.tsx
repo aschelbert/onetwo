@@ -42,7 +42,7 @@ export default function MyBalanceTab({ activeUnit }: { activeUnit: Unit }) {
     if (!supabase) { alert('Backend not connected.'); return; }
     try {
       const { data, error } = await supabase.functions.invoke('connect-stripe-account', {
-        body: { tenantId: getActiveTenantId(), action: 'create_checkout', amount, description, unitNumber: activeUnit.number, stripeConnectId, returnUrl: window.location.href },
+        body: { tenantId: getActiveTenantId(), action: 'create_checkout', amount, description, unitNumber: activeUnit.number, returnUrl: window.location.href },
       });
       if (error) throw error;
       if (data?.checkoutUrl) window.location.href = data.checkoutUrl;
@@ -54,7 +54,7 @@ export default function MyBalanceTab({ activeUnit }: { activeUnit: Unit }) {
     if (!supabase) { alert('Backend not connected.'); return; }
     try {
       const { data, error } = await supabase.functions.invoke('connect-stripe-account', {
-        body: { tenantId: getActiveTenantId(), action: 'create_subscription', amount: activeUnit.monthlyFee, unitNumber: activeUnit.number, stripeConnectId, returnUrl: window.location.href },
+        body: { tenantId: getActiveTenantId(), action: 'create_subscription', amount: activeUnit.monthlyFee, unitNumber: activeUnit.number, returnUrl: window.location.href },
       });
       if (error) throw error;
       if (data?.checkoutUrl) window.location.href = data.checkoutUrl;
@@ -65,7 +65,7 @@ export default function MyBalanceTab({ activeUnit }: { activeUnit: Unit }) {
     if (!supabase) { alert('Backend not connected.'); return; }
     try {
       const { data, error } = await supabase.functions.invoke('connect-stripe-account', {
-        body: { tenantId: getActiveTenantId(), action: 'create_billing_portal', stripeConnectId, returnUrl: window.location.href },
+        body: { tenantId: getActiveTenantId(), action: 'create_billing_portal', returnUrl: window.location.href },
       });
       if (error) throw error;
       if (data?.portalUrl) window.location.href = data.portalUrl;
